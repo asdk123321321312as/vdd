@@ -69,7 +69,6 @@ local waited = 0
 while not LP and waited < 20 do task.wait(0.1) waited = waited + 0.1 LP = Players.LocalPlayer end
 if not LP then error("LocalPlayer не найден") end
 
--- тусклая деловая палитра
 local BG    = Color3.fromRGB(21, 24, 29)
 local SIDE  = Color3.fromRGB(26, 30, 36)
 local CARD  = Color3.fromRGB(32, 37, 44)
@@ -82,9 +81,18 @@ local SUB   = Color3.fromRGB(122, 132, 144)
 local OK    = Color3.fromRGB(122, 172, 146)
 local WARN  = Color3.fromRGB(198, 162, 108)
 
-local CONFIG = { headless = false, korblox = false, force = false, glow = false }
+local CONFIG = { headless = false, korblox = false, force = false, esp = false, espNpc = false }
 
 local DASH = { dist = 10, cool = 0.9, mul = 1.9 }
+
+local MODES = { "cframe", "velocity", "walkspeed", "anchor", "hybrid" }
+local MODE_LABEL = {
+    cframe = "CFrame шаг",
+    velocity = "Импульс",
+    walkspeed = "Скорость",
+    anchor = "Якорь",
+    hybrid = "Гибрид",
+}
 
 local status
 
@@ -95,14 +103,14 @@ local S = {
     savedMesh = setmetatable({}, { __mode = "k" }), watched = setmetatable({}, { __mode = "k" }),
     enfAcc = 0, bound = false,
 
-    dashOn = false, dashKey = Enum.KeyCode.Q,
+    dashOn = false, dashKey = Enum.KeyCode.Q, dashMode = 1, modeFails = 0,
     dashCd = 0, dashActive = false, dashT = 0, dashDur = 0.2, dashDir = nil,
     dashBase = 16, dashPeakNow = 18, dashDistNow = 0, dashStartPos = nil,
     dashSavedAuto = true, dashCapturing = false, diagRunning = false,
 
     healOn = false, healKey = Enum.KeyCode.H, healCd = 0, hpHoldUntil = 0,
 
-    glowColor = Color3.fromRGB(150, 180, 205), glowBright = 2, glowRange = 10,
+    espColor = Color3.fromRGB(150, 180, 205), espFill = 0.55, npcColor = Color3.fromRGB(235, 85, 85),
 
     fovTarget = 70, fovWriting = false,
     third = false, camMode = nil, camMin = nil, camMax = nil,
@@ -119,7 +127,7 @@ local S = {
     gui = nil, shell = nil, panel = nil, pages = {}, tabBtns = {}, activeTab = nil, pageTitle = nil,
     statusLabel = nil, statusToken = 0, open = false,
     setHeadless = nil, setKor = nil, setForce = nil, setDash = nil, setThird = nil,
-    setBoost = nil, setProtect = nil, setHoldHp = nil, setHeal = nil, setGlow = nil,
+    setBoost = nil, setProtect = nil, setHoldHp = nil, setHeal = nil, setEsp = nil, setEspNpc = nil, setMode = nil,
 }
 
 local HAZ = { "kill","damage","dmg","hurt","lava","spike","saw","trap","hazard","death","die",
@@ -180,6 +188,45 @@ local function targets()
     if cam and cam.CameraSubject then addModel(S.tmpList, S.tmpSeen, cam.CameraSubject.Parent) end
     for i = 1, #S.scanCache do addModel(S.tmpList, S.tmpSeen, S.scanCache[i]) end
     return S.tmpList
+end
+
+local function hasRig(m)
+    return m ~= nil and m:IsA("Model") and m:FindFirstChildOfClass("Humanoid") ~= nil and m:FindFirstChild("Head") ~= nil
+end
+
+local function espTargets()
+    local out, seen = {}, {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        local c = p.Character
+        if c and not seen[c] and hasRig(c) then
+            seen[c] = true
+            table.insert(out, { c, false })
+        end
+    end
+    if CONFIG.espNpc then
+        local n = 0
+        local function push(c)
+            if c ~= LP.Character and not seen[c] and hasRig(c) then
+                seen[c] = true
+                table.insert(out, { c, true })
+                n = n + 1
+            end
+        end
+        for _, m in ipairs(WS:GetChildren()) do
+            if n > 150 then break end
+            if m ~= S.partsFolder then
+                if m:IsA("Model") then
+                    push(m)
+                elseif m:IsA("Folder") then
+                    for _, c in ipairs(m:GetChildren()) do
+                        if n > 150 then break end
+                        push(c)
+                    end
+                end
+            end
+        end
+    end
+    return out
 end
 
 local function myChar()
@@ -255,47 +302,39 @@ local function applyHeadless(char, on)
     end
 end
 
--- ================= свечение =================
-local function applyGlow(char, on)
+-- ================= ESP сквозь стены =================
+local function applyEsp(char, on, color)
     if not char then return end
-    local root = char:FindFirstChild("HumanoidRootPart")
-    local hl = char:FindFirstChild("SVDGlow")
-    local lt = root and root:FindFirstChild("SVDGlowLight")
-
+    local hl = char:FindFirstChild("SVDESP")
     if not on then
         if hl then pcall(function() hl:Destroy() end) end
-        if lt then pcall(function() lt:Destroy() end) end
         return
     end
-
     if not hl then
         hl = Instance.new("Highlight")
-        hl.Name = "SVDGlow"
-        hl.DepthMode = Enum.HighlightDepthMode.Occluded
+        hl.Name = "SVDESP"
         hl.Adornee = char
         hl.Parent = char
     end
-    hl.FillColor = S.glowColor
-    hl.OutlineColor = S.glowColor
-    hl.FillTransparency = 0.6
-    hl.OutlineTransparency = 0.2
+    local c = color or S.espColor
+    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    hl.FillColor = c
+    hl.OutlineColor = c
+    hl.FillTransparency = color and 0.3 or S.espFill
+    hl.OutlineTransparency = 0
+end
 
-    if root then
-        if not lt then
-            lt = Instance.new("PointLight")
-            lt.Name = "SVDGlowLight"
-            lt.Shadows = false
-            lt.Parent = root
-        end
-        lt.Color = S.glowColor
-        lt.Brightness = S.glowBright
-        lt.Range = S.glowRange
+local function refreshEsp()
+    for _, e in ipairs(espTargets()) do
+        local on = e[2] and CONFIG.espNpc or CONFIG.esp
+        pcall(applyEsp, e[1], on, e[2] and S.npcColor or nil)
     end
 end
 
-local function refreshGlow()
-    local list = targets()
-    for i = 1, #list do pcall(applyGlow, list[i], CONFIG.glow) end
+local function clearEsp()
+    for _, d in ipairs(WS:GetDescendants()) do
+        if d:IsA("Highlight") and d.Name == "SVDESP" then pcall(function() d:Destroy() end) end
+    end
 end
 
 -- ================= папка =================
@@ -458,7 +497,7 @@ local function cleanupParts(list)
     end
 end
 
--- ================= дэш =================
+-- ================= дэш: несколько механик =================
 local function speedHum()
     local char = LP.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -507,15 +546,21 @@ end
 local function dashPeak(base)
     local p = base * DASH.mul
     if p < base + 5 then p = base + 5 end
-    if p > 62 then p = 62 end
+    if p > 90 then p = 90 end
     return p
 end
 
-local function restoreDash(hum)
-    if not hum or not hum.Parent then return end
-    pcall(function()
-        hum.WalkSpeed = S.dashBase or 16
-        hum.AutoRotate = S.dashSavedAuto ~= false
+local function dampVelocity(root)
+    if not root then return end
+    task.spawn(function()
+        for i = 1, 6 do
+            if not root.Parent then return end
+            local v = root.AssemblyLinearVelocity
+            pcall(function()
+                root.AssemblyLinearVelocity = Vector3.new(v.X * 0.5, v.Y, v.Z * 0.5)
+            end)
+            task.wait(0.02)
+        end
     end)
 end
 
@@ -524,21 +569,30 @@ local function calibrate()
     local want = S.dashDistNow or 0
     S.dashStartPos = nil
     if not startPos or want < 3 then return end
-    task.delay(0.34, function()
+    task.delay(0.36, function()
         if playerMoving() then return end
         local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
         local root = hum and hum.RootPart
         if not root then return end
         local d = root.Position - startPos
         local got = Vector3.new(d.X, 0, d.Z).Magnitude
+
         if got < want * 0.55 then
-            local nm = math.max(1.2, DASH.mul * 0.85)
-            if nm < DASH.mul - 0.01 then
-                DASH.mul = nm
-                status(string.format("сервер вернул: пик снижен x%.2f", DASH.mul), WARN)
+            S.modeFails = (S.modeFails or 0) + 1
+            if S.modeFails >= 2 then
+                S.modeFails = 0
+                S.dashMode = (S.dashMode % #MODES) + 1
+                if S.setMode then S.setMode(S.dashMode) end
+                status("возврат: режим -> " .. MODE_LABEL[MODES[S.dashMode]], WARN)
+            else
+                DASH.mul = math.max(1.15, DASH.mul * 0.85)
+                status(string.format("возврат: сила x%.2f", DASH.mul), WARN)
             end
-        elseif got > want * 0.9 and DASH.mul < 3.2 then
-            DASH.mul = math.min(3.2, DASH.mul + 0.04)
+        else
+            S.modeFails = 0
+            if got > want * 0.9 and DASH.mul < 3.4 then
+                DASH.mul = math.min(3.4, DASH.mul + 0.05)
+            end
         end
     end)
 end
@@ -547,7 +601,16 @@ local function endDash()
     S.dashActive = false
     local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
     if not hum then return end
-    restoreDash(hum)
+    local root = hum.RootPart
+    pcall(function() hum.WalkSpeed = S.dashBase or 16 end)
+    pcall(function() hum.AutoRotate = S.dashSavedAuto ~= false end)
+    if root then
+        if root.Anchored then
+            pcall(function() root.Anchored = false end)
+            pcall(function() hum:ChangeState(Enum.HumanoidStateType.Running) end)
+        end
+        dampVelocity(root)
+    end
     if not playerMoving() then
         task.delay(0.05, function()
             local h = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
@@ -571,6 +634,7 @@ local function doDash()
     local base = hum.WalkSpeed
     if base < 1 then base = 16 end
     local peak = dashPeak(base)
+    local mode = MODES[S.dashMode] or "cframe"
 
     S.dashBase = base
     S.dashPeakNow = peak
@@ -578,16 +642,32 @@ local function doDash()
     S.dashDistNow = dist
     S.dashStartPos = root.Position
     S.dashT = 0
-    S.dashDur = math.clamp(dist / ((base + peak) * 0.5), 0.26, 0.8)
+    S.dashDur = math.clamp(dist / ((base + peak) * 0.5), 0.24, 0.8)
     S.dashActive = true
     S.dashCd = os.clock() + DASH.cool
     S.dashSavedAuto = hum.AutoRotate
 
-    pcall(function()
-        hum.AutoRotate = true
-        hum:ChangeState(Enum.HumanoidStateType.Running)
-        hum:Move(dir, false)
-    end)
+    pcall(function() hum.AutoRotate = true end)
+    pcall(function() hum:ChangeState(Enum.HumanoidStateType.Running) end)
+
+    if mode == "cframe" then
+        pcall(function() hum.WalkSpeed = 0 end)
+        pcall(function() hum:Move(Vector3.zero, false) end)
+    elseif mode == "anchor" then
+        pcall(function() hum.WalkSpeed = 0 end)
+        pcall(function() root.Anchored = true end)
+    elseif mode == "velocity" then
+        pcall(function()
+            root.AssemblyLinearVelocity = dir * peak
+        end)
+    elseif mode == "hybrid" then
+        pcall(function()
+            root.AssemblyLinearVelocity = dir * peak
+            hum:Move(dir, false)
+        end)
+    else
+        pcall(function() hum:Move(dir, false) end)
+    end
 end
 
 local function dashStep(dt)
@@ -602,24 +682,42 @@ local function dashStep(dt)
 
     local base = S.dashBase or 16
     local peak = S.dashPeakNow or (base + 6)
+    local dir = S.dashDir
     local t = S.dashT
     local accel = dur * 0.42
     local decel = dur * 0.42
 
-    local target
-    if t < accel then
-        target = base + (peak - base) * smoothStep(t / accel)
-    elseif t > dur - decel then
-        target = base + (peak - base) * smoothStep((dur - t) / decel)
-    else
-        target = peak
-    end
-    if target < base then target = base end
+    local prof
+    if t < accel then prof = smoothStep(t / accel)
+    elseif t > dur - decel then prof = smoothStep((dur - t) / decel)
+    else prof = 1 end
 
-    pcall(function()
-        hum.WalkSpeed = target
-        hum:Move(S.dashDir, false)
-    end)
+    local speed = base + (peak - base) * prof
+    local mode = MODES[S.dashMode] or "cframe"
+
+    if mode == "cframe" or mode == "anchor" then
+        local delta = dir * (speed * dt)
+        pcall(function()
+            root.CFrame = CFrame.new(root.Position + delta) * (root.CFrame - root.CFrame.Position)
+        end)
+    elseif mode == "velocity" then
+        pcall(function()
+            local v = root.AssemblyLinearVelocity
+            root.AssemblyLinearVelocity = Vector3.new(dir.X * speed, v.Y, dir.Z * speed)
+        end)
+    elseif mode == "hybrid" then
+        pcall(function()
+            hum.WalkSpeed = speed
+            hum:Move(dir, false)
+            local v = root.AssemblyLinearVelocity
+            root.AssemblyLinearVelocity = Vector3.new(dir.X * (speed - base), v.Y, dir.Z * (speed - base))
+        end)
+    else
+        pcall(function()
+            hum.WalkSpeed = speed
+            hum:Move(dir, false)
+        end)
+    end
 end
 
 local dashBound = pcall(function()
@@ -659,46 +757,76 @@ local function captureKey(cb)
     task.delay(6, function() if S.dashCapturing then stop() end end)
 end
 
--- ================= проверка возврата =================
+-- ================= авто-подбор режима =================
 local function diagnose()
-    if S.diagRunning then status("проверка уже идёт") return end
+    if S.diagRunning then status("подбор уже идёт") return end
     local hum, root = speedHum()
     if not hum or not root then status("нет персонажа") return end
     S.diagRunning = true
-    status("идёт проверка, стой на месте")
+    status("авто-подбор, стой и не двигайся")
 
     task.spawn(function()
-        print("[SVD] ===== ПРОВЕРКА ДЭША =====")
+        print("[SVD] ===== АВТО-ПОДБОР РЕЖИМА ДЭША =====")
+        local wasOn = S.dashOn
+        S.dashOn = true
+        local savedMul = DASH.mul
+        DASH.mul = 2.0
 
-        local ws0 = hum.WalkSpeed
-        hum.WalkSpeed = ws0 + 25
-        task.wait(0.4)
-        local stick = math.abs(hum.WalkSpeed - (ws0 + 25)) < 0.6
-        hum.WalkSpeed = ws0
-        print("[SVD] 1) WalkSpeed держится:", stick and "ДА" or "НЕТ — карта переписывает скорость")
+        local best, bestRatio = S.dashMode, -1
 
-        local p0 = root.Position
-        root.CFrame = root.CFrame + Vector3.new(0, 0, -10)
-        task.wait(0.7)
-        local back = (root.Position - p0).Magnitude
-        print("[SVD] 2) сдвиг на 10 studs, откат за 0.7с:", string.format("%.1f studs", back))
+        for i = 1, #MODES do
+            if playerMoving() then
+                status("отойди, ты двигаешься")
+                task.wait(0.8)
+            end
+            S.dashMode = i
+            if S.setMode then S.setMode(i) end
+            S.dashCd = 0
+            task.wait(0.15)
 
-        local verdict, mul
-        if not stick and back > 4 then
-            verdict, mul = "жёсткий контроль: пик x1.2, дистанция 6", 1.2
-        elseif not stick then
-            verdict, mul = "карта переписывает скорость: пик x1.3, дистанция 6", 1.3
-        elseif back > 4 then
-            verdict, mul = "сервер возвращает позицию: пик x1.5, дистанция 7", 1.5
-        elseif back > 1.5 then
-            verdict, mul = "умеренный возврат: пик x1.9, дистанция 9", 1.9
-        else
-            verdict, mul = "возврат слабый: пик x2.6, дистанция 14", 2.6
+            local h, r = speedHum()
+            if h and r and h.FloorMaterial ~= Enum.Material.Air then
+                local p0 = r.Position
+                doDash()
+                local t0 = os.clock()
+                while S.dashActive and os.clock() - t0 < 2 do task.wait(0.03) end
+                task.wait(0.4)
+                local rr = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+                local got = 0
+                if rr then
+                    local d = rr.Position - p0
+                    got = Vector3.new(d.X, 0, d.Z).Magnitude
+                end
+                local ratio = got / math.max(DASH.dist, 1)
+                print(string.format("[SVD] %-10s %.1f / %d studs  (%.0f%%)", MODES[i], got, DASH.dist, ratio * 100))
+                if ratio > bestRatio then bestRatio, best = ratio, i end
+            else
+                print("[SVD] " .. MODES[i] .. ": нет опоры, пропуск")
+            end
+            task.wait(0.25)
         end
-        DASH.mul = mul
-        DASH.dist = (mul <= 1.3) and 6 or (mul <= 1.5 and 7 or (mul <= 1.9 and 9 or 14))
-        print("[SVD] ВЕРДИКТ:", verdict)
-        status(verdict .. " (применено)", OK)
+
+        S.dashMode = best
+        if S.setMode then S.setMode(best) end
+        DASH.mul = savedMul
+        if not wasOn then S.dashOn = false end
+
+        local msg
+        if bestRatio >= 0.85 then
+            msg = "режим " .. MODE_LABEL[MODES[best]] .. ": проходит"
+            DASH.mul = math.min(3.4, DASH.mul + 0.4)
+        elseif bestRatio >= 0.6 then
+            msg = "режим " .. MODE_LABEL[MODES[best]] .. ": частично"
+        elseif bestRatio >= 0.3 then
+            msg = "режим " .. MODE_LABEL[MODES[best]] .. ": слабо, снизь дистанцию"
+            DASH.mul = math.max(1.2, DASH.mul * 0.8)
+        else
+            msg = "все режимы режутся, дистанция 5-6"
+            DASH.dist = 6
+            DASH.mul = 1.3
+        end
+        print("[SVD] ИТОГ:", msg)
+        status(msg, bestRatio >= 0.6 and OK or WARN)
         S.diagRunning = false
     end)
 end
@@ -1171,15 +1299,20 @@ local function enforce()
     if not S.partsFolder or not S.partsFolder.Parent then pcall(getFolder) end
     local list = targets()
     local n = #list
-    if n > 0 and (CONFIG.headless or CONFIG.korblox or CONFIG.glow) then
+    if n > 0 and (CONFIG.headless or CONFIG.korblox) then
         for i = 1, n do
             local c = list[i]
             if CONFIG.headless then pcall(applyHeadless, c, true) end
             if CONFIG.korblox then pcall(applyKor, c, true) end
-            if CONFIG.glow then pcall(applyGlow, c, true) end
         end
     end
     if n > 0 then pcall(cleanupParts, list) end
+    if CONFIG.esp or CONFIG.espNpc then
+        for _, e in ipairs(espTargets()) do
+            local on = e[2] and CONFIG.espNpc or CONFIG.esp
+            pcall(applyEsp, e[1], on, e[2] and S.npcColor or nil)
+        end
+    end
     if S.third then
         if LP.CameraMode ~= Enum.CameraMode.Classic then pcall(function() LP.CameraMode = Enum.CameraMode.Classic end) end
         if LP.CameraMinZoomDistance < THIRD_ZOOM - 0.5 then pcall(function() LP.CameraMinZoomDistance = THIRD_ZOOM end) end
@@ -1498,7 +1631,6 @@ local function build()
     st.Color = LINE
     st.Thickness = 1
 
-    -- боковая панель
     local side = Instance.new("Frame")
     side.Size = UDim2.new(0, 132, 1, 0)
     side.BackgroundColor3 = SIDE
@@ -1575,7 +1707,6 @@ local function build()
         end)
     end
 
-    -- контент
     local content = Instance.new("Frame")
     content.Size = UDim2.new(1, -132, 1, 0)
     content.Position = UDim2.fromOffset(132, 0)
@@ -1677,11 +1808,16 @@ local function build()
         status(v and "фиксация: жёсткая" or "фиксация: мягкая")
     end, 26)
 
-    section("свечение")
-    S.setGlow = row("Свечение персонажа", CONFIG.glow, function(v)
-        CONFIG.glow = v
-        refreshGlow()
-        status(v and "свечение вкл" or "свечение выкл")
+    section("esp сквозь стены")
+    S.setEsp = row("Игроки", CONFIG.esp, function(v)
+        CONFIG.esp = v
+        refreshEsp()
+        status(v and "esp игроков вкл" or "esp игроков выкл")
+    end)
+    S.setEspNpc = row("Киллер и NPC", CONFIG.espNpc, function(v)
+        CONFIG.espNpc = v
+        refreshEsp()
+        status(v and "esp киллера вкл" or "esp киллера выкл")
     end)
 
     local swWrap = Instance.new("Frame")
@@ -1715,18 +1851,56 @@ local function build()
         bs.Color = LINE
         bs.Thickness = 1
         b.MouseButton1Click:Connect(function()
-            S.glowColor = sc[2]
-            CONFIG.glow = true
-            if S.setGlow then S.setGlow(true) else refreshGlow() end
-            refreshGlow()
-            status("цвет свечения: " .. sc[1])
+            S.espColor = sc[2]
+            CONFIG.esp = true
+            if S.setEsp then S.setEsp(true) else refreshEsp() end
+            refreshEsp()
+            status("цвет esp игроков: " .. sc[1])
         end)
         b.MouseEnter:Connect(function() bs.Color = ACC2 end)
         b.MouseLeave:Connect(function() bs.Color = LINE end)
     end
 
-    slider("Яркость свечения", 0.5, 8, S.glowBright, function(v) S.glowBright = v refreshGlow() end, 0.5)
-    slider("Радиус света", 2, 30, S.glowRange, function(v) S.glowRange = v refreshGlow() end, 1)
+    local npcWrap = Instance.new("Frame")
+    npcWrap.Size = UDim2.new(1, -16, 0, 26)
+    npcWrap.BackgroundTransparency = 1
+    npcWrap.Parent = S.panel
+    local npcGrid = Instance.new("UIGridLayout", npcWrap)
+    npcGrid.CellSize = UDim2.new(0, 26, 0, 22)
+    npcGrid.CellPadding = UDim2.fromOffset(4, 4)
+    npcGrid.FillDirectionMaxCells = 8
+    for _, sc in ipairs({
+        { "красный", Color3.fromRGB(235, 85, 85) },
+        { "алый", Color3.fromRGB(255, 60, 60) },
+        { "оранж", Color3.fromRGB(255, 150, 60) },
+        { "малиновый", Color3.fromRGB(220, 50, 130) },
+        { "белый", Color3.fromRGB(245, 245, 245) },
+    }) do
+        local b = Instance.new("TextButton")
+        b.BackgroundColor3 = sc[2]
+        b.BorderSizePixel = 0
+        b.AutoButtonColor = false
+        b.Text = ""
+        b.Parent = npcWrap
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 4)
+        local bs = Instance.new("UIStroke", b)
+        bs.Color = LINE
+        bs.Thickness = 1
+        b.MouseButton1Click:Connect(function()
+            S.npcColor = sc[2]
+            CONFIG.espNpc = true
+            if S.setEspNpc then S.setEspNpc(true) else refreshEsp() end
+            refreshEsp()
+            status("цвет esp киллера: " .. sc[1])
+        end)
+        b.MouseEnter:Connect(function() bs.Color = ACC2 end)
+        b.MouseLeave:Connect(function() bs.Color = LINE end)
+    end
+
+    slider("Прозрачность заливки", 0, 90, math.floor(S.espFill * 100), function(v)
+        S.espFill = v / 100
+        if CONFIG.esp then refreshEsp() end
+    end, 5)
 
     -- НЕБО
     S.panel = S.pages.sky
@@ -1780,6 +1954,17 @@ local function build()
             status("дэш на " .. k.Name)
         end)
     end)
+    local modeBtn
+    S.setMode = function(i)
+        S.dashMode = i
+        if modeBtn then modeBtn.Text = "Режим: " .. MODE_LABEL[MODES[i]] end
+    end
+    modeBtn = button("Режим: " .. MODE_LABEL[MODES[S.dashMode]], function()
+        S.setMode((S.dashMode % #MODES) + 1)
+        S.modeFails = 0
+        status("режим: " .. MODE_LABEL[MODES[S.dashMode]])
+    end)
+    button("Авто-подбор режима", function() diagnose() end, true)
 
     section("лечение")
     S.setHeal = row("Адреналин (лечение)", S.healOn, function(v)
@@ -1797,9 +1982,6 @@ local function build()
         end)
     end)
     button("Лечиться сейчас", function() healAction() end, true)
-
-    section("диагностика")
-    button("Проверка дэша", function() diagnose() end, true)
 
     -- КАМЕРА
     S.panel = S.pages.cam
@@ -1847,13 +2029,15 @@ local function build()
 
     section("сброс")
     button("Убрать всё", function()
-        CONFIG.headless, CONFIG.korblox, CONFIG.force, CONFIG.glow = false, false, false, false
+        CONFIG.headless, CONFIG.korblox, CONFIG.force = false, false, false
+        CONFIG.esp, CONFIG.espNpc = false, false
         S.dashOn, S.protect, S.holdHp, S.healOn = false, false, false, false
         if S.setHeadless then S.setHeadless(false) end
         if S.setKor then S.setKor(false) end
         if S.setForce then S.setForce(false) end
         if S.setDash then S.setDash(false) end
-        if S.setGlow then S.setGlow(false) end
+        if S.setEsp then S.setEsp(false) end
+        if S.setEspNpc then S.setEspNpc(false) end
         if S.setHeal then S.setHeal(false) end
         if S.setProtect then S.setProtect(false) end
         if S.setHoldHp then S.setHoldHp(false) end
@@ -1866,8 +2050,8 @@ local function build()
         for i = 1, #list do
             pcall(applyHeadless, list[i], false)
             pcall(clearKor, list[i])
-            pcall(applyGlow, list[i], false)
         end
+        pcall(clearEsp)
         pcall(applySky, "off")
         S.fovTarget = 70
         DASH.mul = 1.9
