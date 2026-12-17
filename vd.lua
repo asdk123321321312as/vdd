@@ -1,25 +1,22 @@
--- ============================================================
---  Violence District — LITE
---  Z — меню | X — третье лицо | Q — дэш
--- ============================================================
+-- v2
 
-print("[VD] старт")
+print("[SVD] старт")
 
 local function showFatal(msg)
-    pcall(function() warn("[VD] " .. tostring(msg)) end)
+    pcall(function() warn("[SVD] " .. tostring(msg)) end)
     pcall(function()
         local plr = game:GetService("Players").LocalPlayer
         local parent = (gethui and gethui()) or (plr and plr:FindFirstChild("PlayerGui")) or game:GetService("CoreGui")
-        local old = parent:FindFirstChild("VDFatal")
+        local old = parent:FindFirstChild("SVDFatal")
         if old then old:Destroy() end
         local g = Instance.new("ScreenGui")
-        g.Name = "VDFatal"
+        g.Name = "SVDFatal"
         g.ResetOnSpawn = false
         g.DisplayOrder = 1000001
         local f = Instance.new("Frame")
         f.Size = UDim2.new(0, 520, 0, 170)
         f.Position = UDim2.fromOffset(20, 20)
-        f.BackgroundColor3 = Color3.fromRGB(18, 12, 16)
+        f.BackgroundColor3 = Color3.fromRGB(10, 16, 28)
         f.BorderSizePixel = 0
         f.Parent = g
         Instance.new("UICorner", f).CornerRadius = UDim.new(0, 10)
@@ -32,14 +29,14 @@ local function showFatal(msg)
         t.TextWrapped = true
         t.TextXAlignment = Enum.TextXAlignment.Left
         t.TextYAlignment = Enum.TextYAlignment.Top
-        t.TextColor3 = Color3.fromRGB(255, 140, 140)
-        t.Text = "VD LITE ERROR\n\n" .. tostring(msg)
+        t.TextColor3 = Color3.fromRGB(150, 205, 255)
+        t.Text = "SLEEPVD ERROR\n\n" .. tostring(msg)
         t.Parent = f
         local b = Instance.new("TextButton")
         b.Size = UDim2.fromOffset(70, 20)
         b.Position = UDim2.new(1, -78, 1, -26)
-        b.BackgroundColor3 = Color3.fromRGB(60, 30, 34)
-        b.TextColor3 = Color3.fromRGB(255, 200, 200)
+        b.BackgroundColor3 = Color3.fromRGB(28, 46, 74)
+        b.TextColor3 = Color3.fromRGB(180, 220, 255)
         b.Font = Enum.Font.GothamBold
         b.TextSize = 10
         b.Text = "закрыть"
@@ -55,11 +52,11 @@ local okTop, errTop = xpcall(function()
 local genv = (type(getgenv) == "function" and getgenv) or function() return _G end
 local ref  = (type(cloneref) == "function" and cloneref) or function(s) return s end
 
-if genv().VDLite then pcall(function() genv().VDLite:Destroy() end) end
-if genv().VDConns then
-    for _, c in ipairs(genv().VDConns) do pcall(function() c:Disconnect() end) end
+if genv().SleepVD then pcall(function() genv().SleepVD:Destroy() end) end
+if genv().SVDConns then
+    for _, c in ipairs(genv().SVDConns) do pcall(function() c:Disconnect() end) end
 end
-genv().VDConns = {}
+genv().SVDConns = {}
 
 local Players  = ref(game:GetService("Players"))
 local UIS      = ref(game:GetService("UserInputService"))
@@ -74,17 +71,16 @@ local waited = 0
 while not LP and waited < 20 do task.wait(0.1) waited = waited + 0.1 LP = Players.LocalPlayer end
 if not LP then error("LocalPlayer не найден") end
 
-local ACCENT = Color3.fromRGB(152, 132, 255)
-local ACCENT2 = Color3.fromRGB(96, 220, 255)
-local BG     = Color3.fromRGB(9, 9, 11)
-local ROW    = Color3.fromRGB(23, 23, 28)
-local OFF    = Color3.fromRGB(45, 45, 54)
-local STROKE = Color3.fromRGB(48, 46, 62)
-local TEXT   = Color3.fromRGB(238, 238, 244)
-local SUB    = Color3.fromRGB(128, 128, 144)
-local OKC    = Color3.fromRGB(120, 220, 160)
-
-local SPARK = "rbxasset://textures/particles/sparkles_main.dds"
+local ACCENT  = Color3.fromRGB(88, 168, 255)
+local ACCENT2 = Color3.fromRGB(120, 220, 255)
+local ACCENT3 = Color3.fromRGB(58, 118, 200)
+local BG      = Color3.fromRGB(8, 11, 19)
+local ROW     = Color3.fromRGB(17, 24, 38)
+local OFF     = Color3.fromRGB(36, 47, 66)
+local STROKE  = Color3.fromRGB(42, 60, 88)
+local TEXT    = Color3.fromRGB(230, 240, 252)
+local SUB     = Color3.fromRGB(118, 138, 164)
+local OKC     = Color3.fromRGB(105, 220, 175)
 
 local CONFIG = { headless = false, korblox = false, force = false }
 
@@ -93,10 +89,12 @@ local S = {
     scanCache = {}, scanAt = 0, tmpList = {}, tmpSeen = {},
     charMode = setmetatable({}, { __mode = "k" }), cmTries = setmetatable({}, { __mode = "k" }),
     savedMesh = setmetatable({}, { __mode = "k" }), watched = setmetatable({}, { __mode = "k" }),
-    lastChar = nil, enfAcc = 0, bound = false,
+    enfAcc = 0, bound = false,
 
-    dashOn = false, dashKey = Enum.KeyCode.Q, dashDist = 12, dashCool = 0.55, dashCd = 0,
-    dashActive = false, dashT = 0, dashDur = 0.18, dashSpeed = 0, dashDir = nil, dashCapturing = false,
+    dashOn = false, dashKey = Enum.KeyCode.Q, dashDist = 10, dashSpeed = 55, dashSteps = 1,
+    dashCool = 0.8, dashCd = 0, dashGround = true,
+    dashActive = false, dashT = 0, dashDir = nil, dashQueue = {}, dashSeg = nil,
+    dashWait = 0, dashPause = 0.05, dashCapturing = false,
 
     fovTarget = 70, fovWriting = false,
     third = false, camMode = nil, camMin = nil, camMax = nil,
@@ -129,7 +127,7 @@ local TABS = {
 }
 
 if setthreadidentity then pcall(setthreadidentity, 7) end
-local function track(c) table.insert(genv().VDConns, c) return c end
+local function track(c) table.insert(genv().SVDConns, c) return c end
 
 local function stealthGui(g)
     local h = nil
@@ -252,24 +250,12 @@ end
 -- ================= папка =================
 local function getFolder()
     if S.partsFolder and S.partsFolder.Parent then return S.partsFolder end
-    local f = WS:FindFirstChild("VDLiteParts")
+    local f = WS:FindFirstChild("SVDParts")
     if not f or not f:IsA("Folder") then
-        f = Instance.new("Folder") f.Name = "VDLiteParts" f.Parent = WS
+        f = Instance.new("Folder") f.Name = "SVDParts" f.Parent = WS
     end
     S.partsFolder = f
     return f
-end
-
-local function headPartOf(char)
-    if not char then return nil end
-    local h = char:FindFirstChild("Head")
-    if h then
-        if h:IsA("BasePart") then return h end
-        local inner = h:FindFirstChildWhichIsA("BasePart", true)
-        if inner then return inner end
-    end
-    local hum = char:FindFirstChildOfClass("Humanoid")
-    return hum and hum.RootPart or char.PrimaryPart
 end
 
 -- ================= коробокс =================
@@ -296,7 +282,7 @@ end
 local function findKorPart(char)
     if not S.partsFolder or not S.partsFolder.Parent then return nil end
     for _, p in ipairs(S.partsFolder:GetChildren()) do
-        if p:IsA("BasePart") and p.Name == "VDKorR" then
+        if p:IsA("BasePart") and p.Name == "SVDKorR" then
             local w = p:FindFirstChildWhichIsA("WeldConstraint")
             if w and w.Part1 and w.Part1:IsDescendantOf(char) then return p end
         end
@@ -305,13 +291,13 @@ end
 
 local function korOk(char)
     if not char then return false end
-    if char:FindFirstChild("VDKorR") then return true end
+    if char:FindFirstChild("SVDKorR") then return true end
     return findKorPart(char) ~= nil
 end
 
 local function clearKor(char)
     if not char then return end
-    local cm = char:FindFirstChild("VDKorR")
+    local cm = char:FindFirstChild("SVDKorR")
     if cm then pcall(function() cm:Destroy() end) end
     local p = findKorPart(char)
     if p then pcall(function() p:Destroy() end) end
@@ -321,7 +307,7 @@ local function clearKor(char)
     if saved then
         S.savedMesh[char] = nil
         local m = Instance.new("CharacterMesh")
-        m.Name = "VDKorRestore"
+        m.Name = "SVDKorRestore"
         m.BodyPart = Enum.BodyPart.RightLeg
         m.MeshId = saved.mesh
         m.OverlayTextureId = saved.tex
@@ -345,7 +331,7 @@ local function buildKor(char, upper, lower, foot)
     local w = math.clamp(math.max(upper.Size.X, upper.Size.Z) * 1.05, 0.3, 1.2)
 
     local part = Instance.new("Part")
-    part.Name = "VDKorR"
+    part.Name = "SVDKorR"
     local sm = Instance.new("SpecialMesh", part)
     sm.MeshType = Enum.MeshType.FileMesh
     sm.MeshId = LEG_MESH
@@ -386,14 +372,14 @@ local function applyKor(char, on)
             S.charMode[char] = "weld"
         else
             for _, d in ipairs(char:GetChildren()) do
-                if d:IsA("CharacterMesh") and d.BodyPart == Enum.BodyPart.RightLeg and not d.Name:match("^VDKor") then
+                if d:IsA("CharacterMesh") and d.BodyPart == Enum.BodyPart.RightLeg and not d.Name:match("^SVDKor") then
                     S.savedMesh[char] = { mesh = d.MeshId, tex = d.OverlayTextureId }
                     pcall(function() d:Destroy() end)
                     break
                 end
             end
             local m = Instance.new("CharacterMesh")
-            m.Name = "VDKorR"
+            m.Name = "SVDKorR"
             m.BodyPart = Enum.BodyPart.RightLeg
             m.MeshId = LEG_MESH
             m.OverlayTextureId = LEG_TEX
@@ -421,7 +407,7 @@ local function cleanupParts(list)
     end
 end
 
--- ================= дэш (скорость, без CFrame-рывка) =================
+-- ================= дэш =================
 local function speedHum()
     local char = LP.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -455,22 +441,41 @@ local function dashClamp(root, dir, dist)
     return dist
 end
 
+local function endDash(root, hum)
+    S.dashActive = false
+    S.dashSeg = nil
+    table.clear(S.dashQueue)
+    if not root then return end
+    local v = root.AssemblyLinearVelocity
+    local keep = 16
+    if hum then keep = math.max(hum.WalkSpeed, 16) end
+    pcall(function()
+        root.AssemblyLinearVelocity = Vector3.new((S.dashDir or Vector3.zero).X * keep, v.Y, (S.dashDir or Vector3.zero).Z * keep)
+    end)
+end
+
 local function doDash()
     if not S.dashOn or S.dashActive or S.dashCapturing then return end
     if os.clock() < S.dashCd then return end
     local hum, root = speedHum()
     if not hum or not root then return end
+    if S.dashGround and hum.FloorMaterial == Enum.Material.Air then return end
     local dir = dashDir()
     if not dir then return end
     local dist = dashClamp(root, dir, S.dashDist)
     if dist < 1 then return end
 
-    S.dashActive = true
-    S.dashT = 0
+    local spd = math.clamp(S.dashSpeed, 20, 200)
+    local n = math.clamp(math.floor(S.dashSteps), 1, 6)
+    local segLen = dist / n
+    local segDur = math.max(segLen / spd, 0.05)
+
     S.dashDir = dir
-    -- медленнее по времени = меньше подозрений у античита
-    S.dashDur = math.clamp(dist / 55, 0.12, 0.30)
-    S.dashSpeed = dist / S.dashDur
+    table.clear(S.dashQueue)
+    for i = 1, n do S.dashQueue[i] = { len = segLen, dur = segDur } end
+    S.dashSeg = nil
+    S.dashWait = 0
+    S.dashActive = true
     S.dashCd = os.clock() + S.dashCool
 
     pcall(function() hum:ChangeState(Enum.HumanoidStateType.Running) end)
@@ -479,20 +484,30 @@ end
 local function dashStep(dt)
     if not S.dashActive then return end
     local hum, root = speedHum()
-    if not hum or not root then S.dashActive = false return end
+    if not hum or not root then endDash(nil, nil) return end
+
+    if S.dashWait > 0 then
+        S.dashWait = S.dashWait - dt
+        if S.dashWait > 0 then return end
+    end
+
+    if not S.dashSeg then
+        S.dashSeg = table.remove(S.dashQueue, 1)
+        S.dashT = 0
+        if not S.dashSeg then endDash(root, hum) return end
+    end
+
     S.dashT = S.dashT + dt
-    if S.dashT >= S.dashDur then
-        S.dashActive = false
+    if S.dashT >= S.dashSeg.dur then
+        S.dashSeg = nil
+        S.dashWait = S.dashPause
         local v = root.AssemblyLinearVelocity
-        local keep = hum.WalkSpeed
-        if keep < 1 then keep = 16 end
-        pcall(function()
-            root.AssemblyLinearVelocity = Vector3.new(S.dashDir.X * keep, v.Y, S.dashDir.Z * keep)
-        end)
+        pcall(function() root.AssemblyLinearVelocity = Vector3.new(0, v.Y, 0) end)
         return
     end
-    local k = 1 - (S.dashT / S.dashDur)
-    local sp = S.dashSpeed * (0.35 + 0.65 * k)
+
+    local k = 1 - (S.dashT / S.dashSeg.dur)
+    local sp = (S.dashSeg.len / S.dashSeg.dur) * (0.4 + 0.6 * k)
     local v = root.AssemblyLinearVelocity
     pcall(function()
         root.AssemblyLinearVelocity = Vector3.new(S.dashDir.X * sp, v.Y, S.dashDir.Z * sp)
@@ -500,15 +515,15 @@ local function dashStep(dt)
 end
 
 local dashBound = pcall(function()
-    RunS:BindToRenderStep("VDDash", Enum.RenderPriority.Last.Value - 2, dashStep)
+    RunS:BindToRenderStep("SVDDash", Enum.RenderPriority.Last.Value - 2, dashStep)
 end)
 if not dashBound then track(RunS.RenderStepped:Connect(dashStep)) end
 
 local function bindDash()
-    pcall(function() CAS:UnbindAction("VDDash") end)
+    pcall(function() CAS:UnbindAction("SVDDash") end)
     if not S.dashOn then return end
     pcall(function()
-        CAS:BindActionAtPriority("VDDash", function(_, state)
+        CAS:BindActionAtPriority("SVDDash", function(_, state)
             if state ~= Enum.UserInputState.Begin then return Enum.ContextActionResult.Pass end
             if S.dashCapturing then return Enum.ContextActionResult.Pass end
             doDash()
@@ -583,7 +598,7 @@ local function applyThird(on)
     S.third = on
 end
 
--- ================= небо (мало ассетов) =================
+-- ================= небо =================
 local NIGHT = {
     Bk = "rbxassetid://159454299", Dn = "rbxassetid://159454296",
     Ft = "rbxassetid://159454293", Lf = "rbxassetid://159454290",
@@ -672,7 +687,6 @@ local function isEmitter(d)
     return d:IsA("ParticleEmitter") or d:IsA("Beam") or d:IsA("Trail") or d:IsA("Smoke") or d:IsA("Fire") or d:IsA("Sparkles")
 end
 local function isLight(d) return d:IsA("Light") end
-local function isOurFx(d) return d:GetAttribute("VDGrade") == true end
 
 local function capture()
     if S.orig.done then return end
@@ -686,12 +700,12 @@ local function capture()
 end
 
 local function killFx(d)
-    if isOurFx(d) or not d.Enabled then return end
+    if not d.Enabled then return end
     d.Enabled = false
     table.insert(S.killedFx, d)
 end
 local function killPart(d)
-    if isOurFx(d) or not d.Enabled then return end
+    if not d.Enabled then return end
     d.Enabled = false
     table.insert(S.killedParts, d)
 end
@@ -736,7 +750,7 @@ local function setParticles(off)
         capture()
         local n = 0
         for _, d in ipairs(WS:GetDescendants()) do
-            if isEmitter(d) and d.Enabled and not isOurFx(d) then
+            if isEmitter(d) and d.Enabled then
                 d.Enabled = false
                 table.insert(S.killedParts, d)
                 n = n + 1
@@ -799,13 +813,13 @@ end
 
 track(WS.DescendantAdded:Connect(function(d)
     if not S.boost then return end
-    if S.partsOff and isEmitter(d) and not isOurFx(d) then pcall(killPart, d) end
+    if S.partsOff and isEmitter(d) then pcall(killPart, d) end
     if S.lightsOff and isLight(d) then pcall(killLight, d) end
 end))
 
 track(Lighting.ChildAdded:Connect(function(d)
     if not S.boost then return end
-    if S.fxOff and d:IsA("PostEffect") and not isOurFx(d) then pcall(killFx, d) end
+    if S.fxOff and d:IsA("PostEffect") then pcall(killFx, d) end
 end))
 
 task.spawn(function()
@@ -858,7 +872,7 @@ local function scanHazards()
             if n > 9000 then break end
         end
     end
-    print("[VD] защищено частей:", n)
+    print("[SVD] защищено частей:", n)
 end
 
 local function clearHazards()
@@ -914,7 +928,7 @@ local function enforce()
 end
 
 pcall(function()
-    RunS:BindToRenderStep("VDEnforce", Enum.RenderPriority.Last.Value - 1, function(dt)
+    RunS:BindToRenderStep("SVDEnforce", Enum.RenderPriority.Last.Value - 1, function(dt)
         if CONFIG.force then enforce()
         else
             S.enfAcc = S.enfAcc + dt
@@ -946,7 +960,7 @@ local function watchChar(char)
 
     track(char.ChildAdded:Connect(function(d)
         if not d:IsA("CharacterMesh") or d.BodyPart ~= Enum.BodyPart.RightLeg then return end
-        if not CONFIG.korblox or d.Name:match("^VDKor") then return end
+        if not CONFIG.korblox or d.Name:match("^SVDKor") then return end
         pcall(function() d:Destroy() end)
         task.defer(enforce)
     end))
@@ -972,7 +986,6 @@ if LP.Character then watchChar(LP.Character) end
 track(LP.CharacterAdded:Connect(watchChar))
 track(LP.CharacterAppearanceLoaded:Connect(enforce))
 
-S.lastChar = LP.Character
 task.spawn(function()
     while true do
         task.wait(0.4)
@@ -1007,7 +1020,7 @@ local function section(text)
     l.BackgroundTransparency = 1
     l.Font = Enum.Font.GothamBold
     l.TextSize = 9
-    l.TextColor3 = SUB
+    l.TextColor3 = ACCENT3
     l.TextXAlignment = Enum.TextXAlignment.Left
     l.Text = text
     l.Parent = f
@@ -1197,12 +1210,12 @@ end
 
 local function build()
     S.gui = Instance.new("ScreenGui")
-    S.gui.Name = "VDLite"
+    S.gui.Name = "SleepVD"
     S.gui.ResetOnSpawn = false
     S.gui.IgnoreGuiInset = true
     S.gui.DisplayOrder = 1000000
     S.gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    genv().VDLite = S.gui
+    genv().SleepVD = S.gui
     if not stealthGui(S.gui) then S.gui.Parent = LP:WaitForChild("PlayerGui") end
 
     local shell = Instance.new("Frame")
@@ -1217,15 +1230,24 @@ local function build()
     Instance.new("UICorner", shell).CornerRadius = UDim.new(0, 14)
 
     local bg = Instance.new("UIGradient")
-    bg.Color = ColorSequence.new(Color3.fromRGB(22, 20, 32), Color3.fromRGB(9, 9, 12))
+    bg.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(18, 32, 54)),
+        ColorSequenceKeypoint.new(0.55, Color3.fromRGB(10, 15, 25)),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(7, 9, 15)),
+    })
     bg.Rotation = 90
     bg.Parent = shell
 
     local st = Instance.new("UIStroke", shell)
     st.Thickness = 1
-    st.Transparency = 0.25
+    st.Transparency = 0.15
     local stg = Instance.new("UIGradient")
-    stg.Color = ColorSequence.new(ACCENT, STROKE, ACCENT2)
+    stg.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, ACCENT2),
+        ColorSequenceKeypoint.new(0.5, ACCENT3),
+        ColorSequenceKeypoint.new(1, ACCENT),
+    })
+    stg.Rotation = 45
     stg.Parent = st
 
     local head = Instance.new("Frame")
@@ -1233,24 +1255,43 @@ local function build()
     head.BackgroundTransparency = 1
     head.Parent = shell
 
+    local dot = Instance.new("Frame")
+    dot.Size = UDim2.fromOffset(7, 7)
+    dot.Position = UDim2.fromOffset(16, 17)
+    dot.BackgroundColor3 = ACCENT2
+    dot.BorderSizePixel = 0
+    dot.Parent = head
+    Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
+    task.spawn(function()
+        while dot.Parent do
+            twe(dot, 0.85, { BackgroundTransparency = 0.6 })
+            task.wait(0.9)
+            twe(dot, 0.85, { BackgroundTransparency = 0 })
+            task.wait(0.9)
+        end
+    end)
+
     local title = Instance.new("TextLabel")
     title.Size = UDim2.new(1, -80, 0, 14)
-    title.Position = UDim2.fromOffset(16, 9)
+    title.Position = UDim2.fromOffset(29, 9)
     title.BackgroundTransparency = 1
     title.Font = Enum.Font.GothamBlack
     title.TextSize = 13
     title.TextColor3 = TEXT
     title.TextXAlignment = Enum.TextXAlignment.Left
-    title.Text = "VIOLENCE DISTRICT LITE"
+    title.Text = "SLEEPVD"
     title.Parent = head
+    local tg = Instance.new("UIGradient")
+    tg.Color = ColorSequence.new(ACCENT2, ACCENT)
+    tg.Parent = title
 
     local sub = Instance.new("TextLabel")
     sub.Size = UDim2.new(1, -80, 0, 12)
-    sub.Position = UDim2.fromOffset(17, 23)
+    sub.Position = UDim2.fromOffset(30, 23)
     sub.BackgroundTransparency = 1
     sub.Font = Enum.Font.GothamMedium
     sub.TextSize = 9
-    sub.TextColor3 = SUB
+    sub.TextColor3 = ACCENT3
     sub.TextXAlignment = Enum.TextXAlignment.Left
     sub.Text = "cosmetics / dash / cam / fps / hp"
     sub.Parent = head
@@ -1268,6 +1309,8 @@ local function build()
     close.Parent = head
     Instance.new("UICorner", close).CornerRadius = UDim.new(0, 6)
     close.MouseButton1Click:Connect(function() setOpen(false) end)
+    close.MouseEnter:Connect(function() tw(close, 0.14, { BackgroundColor3 = ACCENT, TextColor3 = BG }) end)
+    close.MouseLeave:Connect(function() tw(close, 0.14, { BackgroundColor3 = ROW, TextColor3 = SUB }) end)
 
     local bar = Instance.new("Frame")
     bar.Size = UDim2.new(1, -8, 0, 24)
@@ -1294,6 +1337,12 @@ local function build()
         Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
         S.tabBtns[t.id] = b
         b.MouseButton1Click:Connect(function() setTab(t.id) end)
+        b.MouseEnter:Connect(function()
+            if S.activeTab ~= t.id then tw(b, 0.14, { TextColor3 = ACCENT2, BackgroundColor3 = OFF }) end
+        end)
+        b.MouseLeave:Connect(function()
+            if S.activeTab ~= t.id then tw(b, 0.14, { TextColor3 = SUB, BackgroundColor3 = ROW }) end
+        end)
 
         local p = Instance.new("ScrollingFrame")
         p.Size = UDim2.new(1, -8, 1, -90)
@@ -1335,7 +1384,7 @@ local function build()
     hint.BackgroundTransparency = 1
     hint.Font = Enum.Font.GothamBold
     hint.TextSize = 9
-    hint.TextColor3 = SUB
+    hint.TextColor3 = ACCENT3
     hint.TextXAlignment = Enum.TextXAlignment.Right
     hint.Text = "Z меню · X камера"
     hint.Parent = foot
@@ -1389,6 +1438,8 @@ local function build()
             applySky(pr[1])
             status("небо: " .. pr[2])
         end)
+        b.MouseEnter:Connect(function() tw(b, 0.14, { BackgroundColor3 = OFF, TextColor3 = ACCENT2 }) end)
+        b.MouseLeave:Connect(function() tw(b, 0.14, { BackgroundColor3 = ROW, TextColor3 = TEXT }) end)
     end
 
     -- ДВИЖЕНИЕ
@@ -1396,12 +1447,15 @@ local function build()
     section("РЫВОК ВПЕРЁД")
     S.setDash = row("Дэш", S.dashOn, function(v)
         S.dashOn = v
-        S.dashActive = false
+        if not v then endDash(nil, nil) end
         bindDash()
         status(v and "дэш вкл" or "дэш выкл")
     end)
+    slider("Скорость", 30, 120, S.dashSpeed, function(v) S.dashSpeed = v end, 5, function(v) return tostring(v) end)
     slider("Дистанция", 5, 30, S.dashDist, function(v) S.dashDist = v end, 1)
-    slider("Перезарядка", 0.2, 1.5, S.dashCool, function(v) S.dashCool = v end, 0.05, function(v) return string.format("%.2f", v) end)
+    slider("Шагов", 1, 4, S.dashSteps, function(v) S.dashSteps = v end, 1)
+    slider("Перезарядка", 0.2, 2, S.dashCool, function(v) S.dashCool = v end, 0.05, function(v) return string.format("%.2f", v) end)
+    row("Только на земле", S.dashGround, function(v) S.dashGround = v end, 26)
     local keyBtn = button("Клавиша: " .. S.dashKey.Name, function()
         keyBtn.Text = "нажми клавишу..."
         captureKey(function(k)
@@ -1411,18 +1465,6 @@ local function build()
             status("дэш на " .. k.Name)
         end)
     end)
-    section("ПРИМЕЧАНИЕ")
-    local note = Instance.new("TextLabel")
-    note.Size = UDim2.new(1, -8, 0, 34)
-    note.BackgroundColor3 = ROW
-    note.BackgroundTransparency = 0.3
-    note.Font = Enum.Font.GothamMedium
-    note.TextSize = 10
-    note.TextWrapped = true
-    note.TextColor3 = SUB
-    note.Text = "Дэш идёт импульсом скорости (не CFrame-телепорт). Если античит тянет назад — снижай дистанцию до 8-12."
-    note.Parent = S.panel
-    Instance.new("UICorner", note).CornerRadius = UDim.new(0, 8)
 
     -- КАМЕРА
     S.panel = S.pages.cam
@@ -1513,27 +1555,27 @@ local function build()
     end))
 
     S.gui.Destroying:Connect(function()
-        pcall(function() RunS:UnbindFromRenderStep("VDEnforce") end)
-        pcall(function() RunS:UnbindFromRenderStep("VDDash") end)
-        pcall(function() CAS:UnbindAction("VDMenu") end)
-        pcall(function() CAS:UnbindAction("VDThird") end)
-        pcall(function() CAS:UnbindAction("VDDash") end)
+        pcall(function() RunS:UnbindFromRenderStep("SVDEnforce") end)
+        pcall(function() RunS:UnbindFromRenderStep("SVDDash") end)
+        pcall(function() CAS:UnbindAction("SVDMenu") end)
+        pcall(function() CAS:UnbindAction("SVDThird") end)
+        pcall(function() CAS:UnbindAction("SVDDash") end)
         if S.partsFolder then
             for _, o in ipairs(S.partsFolder:GetChildren()) do pcall(function() o:Destroy() end) end
         end
     end)
 
-    print("[VD] меню собрано")
+    print("[SVD] меню собрано")
 end
 
 local okBuild, buildErr = pcall(build)
 if not okBuild then
-    print("[VD] ОШИБКА СБОРКИ:", tostring(buildErr))
+    print("[SVD] ОШИБКА СБОРКИ:", tostring(buildErr))
     showFatal("сборка меню:\n" .. tostring(buildErr))
 end
 
 pcall(function()
-    CAS:BindActionAtPriority("VDMenu", function(_, state, input)
+    CAS:BindActionAtPriority("SVDMenu", function(_, state, input)
         if state ~= Enum.UserInputState.Begin then return Enum.ContextActionResult.Pass end
         if UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
         if input.KeyCode == Enum.KeyCode.Z then
@@ -1545,7 +1587,7 @@ pcall(function()
 end)
 
 pcall(function()
-    CAS:BindActionAtPriority("VDThird", function(_, state, input)
+    CAS:BindActionAtPriority("SVDThird", function(_, state, input)
         if state ~= Enum.UserInputState.Begin then return Enum.ContextActionResult.Pass end
         if UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
         if input.KeyCode == Enum.KeyCode.X then
@@ -1561,7 +1603,7 @@ pcall(getFolder)
 task.wait(1.0)
 pcall(enforce)
 
-print("[VD] готово")
+print("[SVD] готово")
 
 end, function(e)
     local tb = ""
@@ -1570,6 +1612,6 @@ end, function(e)
 end)
 
 if not okTop then
-    print("[VD] ОШИБКА:", errTop)
+    print("[SVD] ОШИБКА:", errTop)
     showFatal(errTop)
 end
