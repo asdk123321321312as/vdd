@@ -1,9 +1,3 @@
--- ============================================================
---  SLEEPVD
---  Z — меню | X — третье лицо | Q — дэш
---  DASH_SPEED ниже — пик скорости рывка
--- ============================================================
-
 print("[SVD] старт")
 
 local function showFatal(msg)
@@ -85,10 +79,13 @@ local STROKE  = Color3.fromRGB(42, 60, 88)
 local TEXT    = Color3.fromRGB(230, 240, 252)
 local SUB     = Color3.fromRGB(118, 138, 164)
 local OKC     = Color3.fromRGB(105, 220, 175)
+local WARNC   = Color3.fromRGB(255, 186, 96)
 
 local DASH_SPEED = 45
 
 local CONFIG = { headless = false, korblox = false, force = false }
+
+local status
 
 local S = {
     origT = "VDOrigT", hidingNow = false, partsFolder = nil, hooked = setmetatable({}, { __mode = "k" }),
@@ -100,6 +97,9 @@ local S = {
     dashOn = false, dashKey = Enum.KeyCode.Q, dashDist = 10, dashCool = 0.8,
     dashCd = 0, dashActive = false, dashT = 0, dashDur = 0.2, dashDir = nil,
     dashSavedWS = 16, dashSavedAuto = true, dashCapturing = false, diagRunning = false,
+    dashPeak = 34, dashSmooth = 1, dashSafe = true, dashPeakNow = nil,
+
+    healOn = false, healKey = Enum.KeyCode.H, healCd = 0, hpHoldUntil = 0,
 
     fovTarget = 70, fovWriting = false,
     third = false, camMode = nil, camMin = nil, camMax = nil,
@@ -116,7 +116,7 @@ local S = {
     gui = nil, shell = nil, panel = nil, pages = {}, tabBtns = {}, activeTab = nil,
     statusLabel = nil, statusToken = 0, open = false,
     setHeadless = nil, setKor = nil, setForce = nil, setDash = nil, setThird = nil,
-    setBoost = nil, setProtect = nil, setHoldHp = nil,
+    setBoost = nil, setProtect = nil, setHoldHp = nil, setHeal = nil, setDashSafe = nil,
 }
 
 local HAZ = { "kill","damage","dmg","hurt","lava","spike","saw","trap","hazard","death","die",
@@ -412,7 +412,7 @@ local function cleanupParts(list)
     end
 end
 
--- ================= дэш через Humanoid =================
+-- ================= дэш через Humanoid (плавный) =================
 local function speedHum()
     local char = LP.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -452,6 +452,12 @@ local function dashClamp(root, dir, dist)
     return dist
 end
 
+local function smoothStep(p)
+    if p <= 0 then return 0 end
+    if p >= 1 then return 1 end
+    return p * p * (3 - 2 * p)
+end
+
 local function restoreDash(hum)
     if not hum or not hum.Parent then return end
     pcall(function()
@@ -462,11 +468,15 @@ end
 
 local function endDash()
     S.dashActive = false
+    S.dashPeakNow = nil
     local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
     if not hum then return end
     restoreDash(hum)
     if not playerMoving() then
-        pcall(function() hum:Move(Vector3.zero, false) end)
+        task.delay(0.06, function()
+            local h = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+            if h and not S.dashActive then pcall(function() h:Move(Vector3.zero, false) end) end
+        end)
     end
 end
 
@@ -475,16 +485,31 @@ local function doDash()
     if os.clock() < S.dashCd then return end
     local hum, root = speedHum()
     if not hum or not root then return end
+    if hum.FloorMaterial == Enum.Material.Air then
+        status("дэш только с земли", WARNC)
+        return
+    end
     local dir = dashDir()
     if not dir then return end
     local dist = dashClamp(root, dir, S.dashDist)
     if dist < 1 then return end
 
-    S.dashSavedWS = hum.WalkSpeed
+    local base = hum.WalkSpeed
+    if base < 1 then base = 16 end
+    local peak = S.dashPeak or (base + 18)
+    if peak <= base then peak = base + 18 end
+    if S.dashSafe then
+        local capSafe = base + 14
+        if peak > capSafe then peak = capSafe end
+    end
+    if peak > 80 then peak = 80 end
+
+    S.dashSavedWS = base
     S.dashSavedAuto = hum.AutoRotate
     S.dashDir = dir
+    S.dashPeakNow = peak
     S.dashT = 0
-    S.dashDur = math.clamp(dist / DASH_SPEED, 0.14, 0.6)
+    S.dashDur = math.clamp(dist / peak * 1.8 * (S.dashSmooth or 1), 0.28, 0.9)
     S.dashActive = true
     S.dashCd = os.clock() + S.dashCool
 
@@ -497,26 +522,30 @@ end
 
 local function dashStep(dt)
     if not S.dashActive then return end
+    if not S.dashOn then endDash() return end
     local hum, root = speedHum()
     if not hum or not root then endDash() return end
 
     S.dashT = S.dashT + dt
-    if S.dashT >= S.dashDur then endDash() return end
+    local dur = S.dashDur
+    if S.dashT >= dur then endDash() return end
 
     local base = S.dashSavedWS or 16
-    if base < 1 then base = 16 end
-    local peak = math.max(DASH_SPEED, base + 12)
-    local prog = S.dashT / S.dashDur
+    local peak = S.dashPeakNow or (base + 18)
+    local t = S.dashT
+    local accel = math.clamp(dur * 0.32, 0.1, 0.32)
+    local decel = math.clamp(dur * 0.36, 0.12, 0.36)
 
     local target
-    if prog < 0.18 then
-        target = base + (peak - base) * (prog / 0.18)
-    elseif prog > 0.7 then
-        target = peak - (peak - base) * ((prog - 0.7) / 0.3)
+    if t < accel then
+        target = base + (peak - base) * smoothStep(t / accel)
+    elseif t > dur - decel then
+        target = base + (peak - base) * smoothStep((dur - t) / decel)
     else
         target = peak
     end
     if target < base then target = base end
+    if target > 0.98 * peak and t < accel * 0.5 then target = math.min(target, base + 0.5) end
 
     pcall(function()
         hum.WalkSpeed = target
@@ -536,6 +565,7 @@ local function bindDash()
         CAS:BindActionAtPriority("SVDDash", function(_, state)
             if state ~= Enum.UserInputState.Begin then return Enum.ContextActionResult.Pass end
             if S.dashCapturing then return Enum.ContextActionResult.Pass end
+            if UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
             doDash()
             return Enum.ContextActionResult.Pass
         end, false, Enum.ContextActionPriority.High.Value, S.dashKey)
@@ -605,15 +635,15 @@ local function diagnose()
 
         local verdict
         if not stick and back > 4 then
-            verdict = "жёсткий контроль: скорость и позиция под сервером. Дистанция 5-6, кд 1.5"
+            verdict = "жёсткий контроль. Держи мягкий режим, пик 24, плавность 1.6"
         elseif not stick then
-            verdict = "карта переписывает WalkSpeed. Дистанция 6-7, кд 1.2"
+            verdict = "карта переписывает WalkSpeed. Мягкий режим обязателен, пик 26"
         elseif back > 4 then
-            verdict = "сервер возвращает позицию. Дистанция 6-8, кд 1.0"
+            verdict = "сервер возвращает позицию. Дистанция 6-8, плавность 1.4"
         elseif back > 1.5 then
-            verdict = "умеренный возврат. Дистанция 8-10 работает"
+            verdict = "умеренный возврат. Пик 30, плавность 1.2"
         else
-            verdict = "возврат слабый. Дистанцию можно 12-16"
+            verdict = "возврат слабый. Можно пик 45 и плавность 0.9"
         end
         print("[SVD] ВЕРДИКТ:", verdict)
         status(verdict, OKC)
@@ -958,10 +988,119 @@ local function heal()
     if hum and hum.Health > 0 then pcall(function() hum.Health = hum.MaxHealth end) end
 end
 
+-- адреналин: лежишь -> встаёшь раненым, ранен -> полный хил
+local DOWN_FLAGS = { "downed", "isdowned", "knocked", "ragdoll", "isragdoll", "incapacitated",
+                     "dead", "reviving", "unconscious", "lying", "knockdown" }
+
+local function flagIsDown(name)
+    local n = name:lower():gsub("%s", ""):gsub("_", "")
+    for i = 1, #DOWN_FLAGS do
+        if n == DOWN_FLAGS[i] or n:find(DOWN_FLAGS[i], 1, true) then return true end
+    end
+    return false
+end
+
+local function downedNow(char, hum)
+    if not hum then return false end
+    if hum.PlatformStand then return true end
+    if hum.Health <= 0 then return true end
+    if hum.MaxHealth > 0 and hum.Health <= hum.MaxHealth * 0.08 then return true end
+    for _, inst in ipairs({ char, hum }) do
+        for _, a in ipairs(inst:GetAttributes()) do
+            if type(a) == "string" and flagIsDown(a) then
+                if inst:GetAttribute(a) == true then return true end
+            end
+        end
+        for _, c in ipairs(inst:GetChildren()) do
+            if c:IsA("BoolValue") and c.Value and flagIsDown(c.Name) then return true end
+        end
+    end
+    local st = hum:GetState()
+    if st == Enum.HumanoidStateType.Physics or st == Enum.HumanoidStateType.FallingDown then return true end
+    return false
+end
+
+local function tryGetUp(char, hum, root)
+    for _, inst in ipairs({ char, hum }) do
+        for _, a in ipairs(inst:GetAttributes()) do
+            if type(a) == "string" and flagIsDown(a) then pcall(function() inst:SetAttribute(a, false) end) end
+        end
+        for _, c in ipairs(inst:GetChildren()) do
+            if c:IsA("BoolValue") and flagIsDown(c.Name) then pcall(function() c.Value = false end) end
+        end
+    end
+    pcall(function() hum.PlatformStand = false end)
+    if root then pcall(function() root.Anchored = false end) end
+    pcall(function() hum:ChangeState(Enum.HumanoidStateType.GettingUp) end)
+    task.delay(0.14, function()
+        local h = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+        if h then pcall(function() h:ChangeState(Enum.HumanoidStateType.Running) end) end
+    end)
+end
+
+local function rampHealth(hum, target)
+    if not hum or not hum.Parent then return end
+    task.spawn(function()
+        local cur = hum.Health
+        if cur <= 0 then
+            cur = 1
+            pcall(function() hum.Health = 1 end)
+            task.wait(0.06)
+        end
+        if target <= cur then
+            pcall(function() hum.Health = target end)
+            return
+        end
+        local steps = 10
+        for i = 1, steps do
+            if not hum.Parent then return end
+            pcall(function() hum.Health = cur + (target - cur) * (i / steps) end)
+            task.wait(0.025)
+        end
+        pcall(function() hum.Health = target end)
+    end)
+end
+
+local function healAction()
+    if os.clock() < (S.healCd or 0) then return end
+    local char = LP.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not hum then status("нет персонажа") return end
+    local max = hum.MaxHealth
+    if max <= 0 then return end
+    S.healCd = os.clock() + 0.6
+    S.hpHoldUntil = os.clock() + 2.2
+
+    if downedNow(char, hum) then
+        tryGetUp(char, hum, hum.RootPart)
+        rampHealth(hum, math.max(max * 0.5, 1))
+        status("поднялся: ранен", ACCENT2)
+    elseif hum.Health < max - 0.5 then
+        rampHealth(hum, max)
+        status("вылечен полностью", OKC)
+    else
+        status("здоровье уже полное")
+    end
+end
+
+local function bindHeal()
+    pcall(function() CAS:UnbindAction("SVDHeal") end)
+    if not S.healOn then return end
+    pcall(function()
+        CAS:BindActionAtPriority("SVDHeal", function(_, state)
+            if state ~= Enum.UserInputState.Begin then return Enum.ContextActionResult.Pass end
+            if S.dashCapturing then return Enum.ContextActionResult.Pass end
+            if UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
+            healAction()
+            return Enum.ContextActionResult.Pass
+        end, false, Enum.ContextActionPriority.High.Value, S.healKey)
+    end)
+end
+
 task.spawn(function()
     while true do
         task.wait(0.4)
-        if S.holdHp then pcall(heal) end
+        if S.holdHp and os.clock() >= (S.hpHoldUntil or 0) then pcall(heal) end
     end
 end)
 
@@ -1044,6 +1183,7 @@ local function watchChar(char)
         track(hum:GetPropertyChangedSignal("RigType"):Connect(function() task.defer(enforce) end))
         track(hum:GetPropertyChangedSignal("Health"):Connect(function()
             if not S.holdHp or S.hpGuard then return end
+            if os.clock() < (S.hpHoldUntil or 0) then return end
             if hum.Health < hum.MaxHealth then
                 S.hpGuard = true
                 pcall(function() hum.Health = hum.MaxHealth end)
@@ -1074,7 +1214,7 @@ end)
 local function tw(o, t, p) TweenS:Create(o, TweenInfo.new(t), p):Play() end
 local function twe(o, t, p, s, d) TweenS:Create(o, TweenInfo.new(t, s or Enum.EasingStyle.Quad, d or Enum.EasingDirection.Out), p):Play() end
 
-local function status(text, color)
+status = function(text, color)
     if not S.statusLabel then return end
     S.statusToken = S.statusToken + 1
     local token = S.statusToken
@@ -1461,7 +1601,7 @@ local function build()
     hint.TextSize = 9
     hint.TextColor3 = ACCENT3
     hint.TextXAlignment = Enum.TextXAlignment.Right
-    hint.Text = "Z меню · X камера"
+    hint.Text = "Z меню · X камера · H хил"
     hint.Parent = foot
 
     -- ВНЕШКА
@@ -1527,16 +1667,40 @@ local function build()
         status(v and "дэш вкл" or "дэш выкл")
     end)
     slider("Дистанция", 4, 30, S.dashDist, function(v) S.dashDist = v end, 1)
+    slider("Пик скорости", 20, 70, S.dashPeak, function(v) S.dashPeak = v end, 1)
+    slider("Плавность", 0.5, 2, S.dashSmooth, function(v) S.dashSmooth = v end, 0.05, function(v) return string.format("%.2f", v) end)
     slider("Перезарядка", 0.2, 2, S.dashCool, function(v) S.dashCool = v end, 0.05, function(v) return string.format("%.2f", v) end)
-    local keyBtn = button("Клавиша: " .. S.dashKey.Name, function()
+    S.setDashSafe = row("Мягкий режим", S.dashSafe, function(v)
+        S.dashSafe = v
+        status(v and "мягкий режим вкл" or "мягкий режим выкл")
+    end, 26)
+    local keyBtn = button("Клавиша дэша: " .. S.dashKey.Name, function()
         keyBtn.Text = "нажми клавишу..."
         captureKey(function(k)
             S.dashKey = k
-            keyBtn.Text = "Клавиша: " .. k.Name
+            keyBtn.Text = "Клавиша дэша: " .. k.Name
             bindDash()
             status("дэш на " .. k.Name)
         end)
     end)
+
+    section("ЛЕЧЕНИЕ")
+    S.setHeal = row("Адреналин (лечение)", S.healOn, function(v)
+        S.healOn = v
+        bindHeal()
+        status(v and "лечение по бинду вкл" or "лечение по бинду выкл")
+    end)
+    local healBtn = button("Клавиша лечения: " .. S.healKey.Name, function()
+        healBtn.Text = "нажми клавишу..."
+        captureKey(function(k)
+            S.healKey = k
+            healBtn.Text = "Клавиша лечения: " .. k.Name
+            bindHeal()
+            status("лечение на " .. k.Name)
+        end)
+    end)
+    button("Лечиться сейчас", function() healAction() end, true)
+
     section("ДИАГНОСТИКА")
     button("Проверка дэша", function() diagnose() end, true)
 
@@ -1582,21 +1746,22 @@ local function build()
         if v then heal() end
         status(v and "здоровье зафиксировано" or "здоровье свободно")
     end)
-    button("Вылечиться", function() heal() status("здоровье восстановлено", OKC) end)
     button("Просканировать опасные части", function() scanHazards() status("скан выполнен") end)
 
     section("СБРОС")
     button("Убрать всё", function()
         CONFIG.headless, CONFIG.korblox, CONFIG.force = false, false, false
-        S.dashOn, S.protect, S.holdHp = false, false, false
+        S.dashOn, S.protect, S.holdHp, S.healOn = false, false, false, false
         if S.setHeadless then S.setHeadless(false) end
         if S.setKor then S.setKor(false) end
         if S.setForce then S.setForce(false) end
         if S.setDash then S.setDash(false) end
+        if S.setHeal then S.setHeal(false) end
         if S.setProtect then S.setProtect(false) end
         if S.setHoldHp then S.setHoldHp(false) end
         if S.setThird then S.setThird(false) end
         if S.setBoost then S.setBoost(false) end
+        pcall(function() CAS:UnbindAction("SVDHeal") end)
         syncFps()
         pcall(clearHazards)
         local list = targets()
@@ -1634,6 +1799,7 @@ local function build()
         pcall(function() CAS:UnbindAction("SVDMenu") end)
         pcall(function() CAS:UnbindAction("SVDThird") end)
         pcall(function() CAS:UnbindAction("SVDDash") end)
+        pcall(function() CAS:UnbindAction("SVDHeal") end)
         if S.partsFolder then
             for _, o in ipairs(S.partsFolder:GetChildren()) do pcall(function() o:Destroy() end) end
         end
