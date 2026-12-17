@@ -85,14 +85,19 @@ local CONFIG = { headless = false, korblox = false, force = false, esp = false, 
 
 local DASH = { dist = 10, cool = 0.9, mul = 1.9 }
 
-local MODES = { "cframe", "velocity", "walkspeed", "anchor", "hybrid" }
+local MODES = { "tp", "tpburst", "cframe", "velocity", "walkspeed", "anchor", "hybrid" }
 local MODE_LABEL = {
+    tp = "Телепорт",
+    tpburst = "ТП + импульс",
     cframe = "CFrame шаг",
     velocity = "Импульс",
     walkspeed = "Скорость",
     anchor = "Якорь",
     hybrid = "Гибрид",
 }
+
+local KILLER_WORDS = { "killer", "murder", "monster", "maniac", "hunter", "boss", "entity",
+                       "stalker", "slasher", "nemesis", "beast", "enemy", "zombie" }
 
 local status
 
@@ -104,13 +109,15 @@ local S = {
     enfAcc = 0, bound = false,
 
     dashOn = false, dashKey = Enum.KeyCode.Q, dashMode = 1, modeFails = 0,
-    dashCd = 0, dashActive = false, dashT = 0, dashDur = 0.2, dashDir = nil,
+    dashCd = 0, dashActive = false, dashT = 0, dashDur = 0.2, dashDir = nil, dashTarget = nil,
     dashBase = 16, dashPeakNow = 18, dashDistNow = 0, dashStartPos = nil,
     dashSavedAuto = true, dashCapturing = false, diagRunning = false,
 
     healOn = false, healKey = Enum.KeyCode.H, healCd = 0, hpHoldUntil = 0,
+    menuKey = Enum.KeyCode.Z, camKey = Enum.KeyCode.X,
 
     espColor = Color3.fromRGB(150, 180, 205), espFill = 0.55, npcColor = Color3.fromRGB(235, 85, 85),
+    npcCache = nil, npcAt = 0,
 
     fovTarget = 70, fovWriting = false,
     third = false, camMode = nil, camMin = nil, camMax = nil,
@@ -190,42 +197,52 @@ local function targets()
     return S.tmpList
 end
 
-local function hasRig(m)
-    return m ~= nil and m:IsA("Model") and m:FindFirstChildOfClass("Humanoid") ~= nil and m:FindFirstChild("Head") ~= nil
+local function nameIsKiller(name)
+    local n = name:lower()
+    for i = 1, #KILLER_WORDS do
+        if n:find(KILLER_WORDS[i], 1, true) then return true end
+    end
+    return false
 end
 
-local function espTargets()
+local function npcTargets()
+    if S.npcCache and os.clock() - S.npcAt < 0.6 then return S.npcCache end
     local out, seen = {}, {}
-    for _, p in ipairs(Players:GetPlayers()) do
-        local c = p.Character
-        if c and not seen[c] and hasRig(c) then
-            seen[c] = true
-            table.insert(out, { c, false })
-        end
-    end
-    if CONFIG.espNpc then
-        local n = 0
-        local function push(c)
-            if c ~= LP.Character and not seen[c] and hasRig(c) then
-                seen[c] = true
-                table.insert(out, { c, true })
-                n = n + 1
-            end
-        end
-        for _, m in ipairs(WS:GetChildren()) do
-            if n > 150 then break end
-            if m ~= S.partsFolder then
-                if m:IsA("Model") then
-                    push(m)
-                elseif m:IsA("Folder") then
-                    for _, c in ipairs(m:GetChildren()) do
-                        if n > 150 then break end
-                        push(c)
+    local n = 0
+    local queue, qi = { { WS, 0 } }, 1
+
+    while qi <= #queue and n < 150 do
+        local item = queue[qi]
+        qi = qi + 1
+        local inst, depth = item[1], item[2]
+        for _, c in ipairs(inst:GetChildren()) do
+            if n >= 150 then break end
+            if c ~= LP.Character and c ~= S.partsFolder and not seen[c] then
+                local isModel = c:IsA("Model")
+                local isPart = c:IsA("BasePart")
+                if isPart then
+                    if nameIsKiller(c.Name) then
+                        seen[c] = true
+                        table.insert(out, c)
+                        n = n + 1
                     end
+                elseif isModel then
+                    if nameIsKiller(c.Name) or c:FindFirstChildOfClass("Humanoid") then
+                        seen[c] = true
+                        table.insert(out, c)
+                        n = n + 1
+                    elseif depth < 4 then
+                        queue[#queue + 1] = { c, depth + 1 }
+                    end
+                elseif c:IsA("Folder") and depth < 4 then
+                    queue[#queue + 1] = { c, depth + 1 }
                 end
             end
         end
     end
+
+    S.npcCache = out
+    S.npcAt = os.clock()
     return out
 end
 
@@ -303,9 +320,9 @@ local function applyHeadless(char, on)
 end
 
 -- ================= ESP сквозь стены =================
-local function applyEsp(char, on, color)
-    if not char then return end
-    local hl = char:FindFirstChild("SVDESP")
+local function applyEsp(obj, on, color)
+    if not obj then return end
+    local hl = obj:FindFirstChild("SVDESP")
     if not on then
         if hl then pcall(function() hl:Destroy() end) end
         return
@@ -313,21 +330,26 @@ local function applyEsp(char, on, color)
     if not hl then
         hl = Instance.new("Highlight")
         hl.Name = "SVDESP"
-        hl.Adornee = char
-        hl.Parent = char
+        hl.Adornee = obj
+        hl.Parent = obj
     end
     local c = color or S.espColor
     hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
     hl.FillColor = c
     hl.OutlineColor = c
-    hl.FillTransparency = color and 0.3 or S.espFill
+    hl.FillTransparency = color and 0.28 or S.espFill
     hl.OutlineTransparency = 0
 end
 
 local function refreshEsp()
-    for _, e in ipairs(espTargets()) do
-        local on = e[2] and CONFIG.espNpc or CONFIG.esp
-        pcall(applyEsp, e[1], on, e[2] and S.npcColor or nil)
+    if CONFIG.esp then
+        for _, p in ipairs(Players:GetPlayers()) do
+            local c = p.Character
+            if c and c:FindFirstChild("Head") then pcall(applyEsp, c, true, nil) end
+        end
+    end
+    if CONFIG.espNpc then
+        for _, m in ipairs(npcTargets()) do pcall(applyEsp, m, true, S.npcColor) end
     end
 end
 
@@ -497,7 +519,7 @@ local function cleanupParts(list)
     end
 end
 
--- ================= дэш: несколько механик =================
+-- ================= дэш =================
 local function speedHum()
     local char = LP.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -528,13 +550,23 @@ local function dashDir()
     return flat.Unit
 end
 
+local function rayParams()
+    local p = RaycastParams.new()
+    p.FilterType = Enum.RaycastFilterType.Exclude
+    p.FilterDescendantsInstances = { LP.Character }
+    return p
+end
+
 local function dashClamp(root, dir, dist)
-    local params = RaycastParams.new()
-    params.FilterType = Enum.RaycastFilterType.Exclude
-    params.FilterDescendantsInstances = { LP.Character }
-    local hit = WS:Raycast(root.Position, dir * (dist + 1.5), params)
+    local hit = WS:Raycast(root.Position, dir * (dist + 1.5), rayParams())
     if hit then return math.clamp((hit.Position - root.Position).Magnitude - 0.8, 1, dist) end
     return dist
+end
+
+local function groundY(root, pos)
+    local hit = WS:Raycast(pos + Vector3.new(0, 6, 0), Vector3.new(0, -20, 0), rayParams())
+    if hit then return hit.Position.Y + root.Size.Y / 2 + 0.15 end
+    return nil
 end
 
 local function smoothStep(p)
@@ -599,6 +631,7 @@ end
 
 local function endDash()
     S.dashActive = false
+    S.dashTarget = nil
     local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
     if not hum then return end
     local root = hum.RootPart
@@ -634,7 +667,7 @@ local function doDash()
     local base = hum.WalkSpeed
     if base < 1 then base = 16 end
     local peak = dashPeak(base)
-    local mode = MODES[S.dashMode] or "cframe"
+    local mode = MODES[S.dashMode] or "tp"
 
     S.dashBase = base
     S.dashPeakNow = peak
@@ -642,30 +675,43 @@ local function doDash()
     S.dashDistNow = dist
     S.dashStartPos = root.Position
     S.dashT = 0
-    S.dashDur = math.clamp(dist / ((base + peak) * 0.5), 0.24, 0.8)
-    S.dashActive = true
     S.dashCd = os.clock() + DASH.cool
     S.dashSavedAuto = hum.AutoRotate
+    S.dashActive = true
 
     pcall(function() hum.AutoRotate = true end)
     pcall(function() hum:ChangeState(Enum.HumanoidStateType.Running) end)
 
-    if mode == "cframe" then
+    if mode == "tp" or mode == "tpburst" then
+        local target = root.Position + dir * dist
+        local gy = groundY(root, target)
+        if gy then target = Vector3.new(target.X, gy, target.Z) end
+        S.dashTarget = target
+        S.dashDur = mode == "tp" and 0.26 or 0.2
+        pcall(function()
+            root.CFrame = CFrame.new(target) * (root.CFrame - root.CFrame.Position)
+            hum:Move(dir, false)
+            if mode == "tpburst" then root.AssemblyLinearVelocity = dir * peak end
+        end)
+    elseif mode == "cframe" then
+        S.dashDur = math.clamp(dist / ((base + peak) * 0.5), 0.24, 0.8)
         pcall(function() hum.WalkSpeed = 0 end)
         pcall(function() hum:Move(Vector3.zero, false) end)
     elseif mode == "anchor" then
+        S.dashDur = math.clamp(dist / ((base + peak) * 0.5), 0.24, 0.8)
         pcall(function() hum.WalkSpeed = 0 end)
         pcall(function() root.Anchored = true end)
     elseif mode == "velocity" then
-        pcall(function()
-            root.AssemblyLinearVelocity = dir * peak
-        end)
+        S.dashDur = math.clamp(dist / ((base + peak) * 0.5), 0.24, 0.8)
+        pcall(function() root.AssemblyLinearVelocity = dir * peak end)
     elseif mode == "hybrid" then
+        S.dashDur = math.clamp(dist / ((base + peak) * 0.5), 0.24, 0.8)
         pcall(function()
             root.AssemblyLinearVelocity = dir * peak
             hum:Move(dir, false)
         end)
     else
+        S.dashDur = math.clamp(dist / ((base + peak) * 0.5), 0.24, 0.8)
         pcall(function() hum:Move(dir, false) end)
     end
 end
@@ -683,6 +729,24 @@ local function dashStep(dt)
     local base = S.dashBase or 16
     local peak = S.dashPeakNow or (base + 6)
     local dir = S.dashDir
+    local mode = MODES[S.dashMode] or "tp"
+
+    if mode == "tp" or mode == "tpburst" then
+        if S.dashTarget then
+            pcall(function()
+                root.CFrame = CFrame.new(S.dashTarget) * (root.CFrame - root.CFrame.Position)
+            end)
+        end
+        pcall(function() hum:Move(dir, false) end)
+        if mode == "tpburst" then
+            pcall(function()
+                local v = root.AssemblyLinearVelocity
+                root.AssemblyLinearVelocity = Vector3.new(dir.X * peak, v.Y, dir.Z * peak)
+            end)
+        end
+        return
+    end
+
     local t = S.dashT
     local accel = dur * 0.42
     local decel = dur * 0.42
@@ -693,7 +757,6 @@ local function dashStep(dt)
     else prof = 1 end
 
     local speed = base + (peak - base) * prof
-    local mode = MODES[S.dashMode] or "cframe"
 
     if mode == "cframe" or mode == "anchor" then
         local delta = dir * (speed * dt)
@@ -724,20 +787,6 @@ local dashBound = pcall(function()
     RunS:BindToRenderStep("SVDDash", Enum.RenderPriority.Last.Value - 2, dashStep)
 end)
 if not dashBound then track(RunS.RenderStepped:Connect(dashStep)) end
-
-local function bindDash()
-    pcall(function() CAS:UnbindAction("SVDDash") end)
-    if not S.dashOn then return end
-    pcall(function()
-        CAS:BindActionAtPriority("SVDDash", function(_, state)
-            if state ~= Enum.UserInputState.Begin then return Enum.ContextActionResult.Pass end
-            if S.dashCapturing then return Enum.ContextActionResult.Pass end
-            if UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
-            doDash()
-            return Enum.ContextActionResult.Pass
-        end, false, Enum.ContextActionPriority.High.Value, S.dashKey)
-    end)
-end
 
 local function captureKey(cb)
     if S.dashCapturing then return end
@@ -798,7 +847,7 @@ local function diagnose()
                     got = Vector3.new(d.X, 0, d.Z).Magnitude
                 end
                 local ratio = got / math.max(DASH.dist, 1)
-                print(string.format("[SVD] %-10s %.1f / %d studs  (%.0f%%)", MODES[i], got, DASH.dist, ratio * 100))
+                print(string.format("[SVD] %-12s %.1f / %d studs  (%.0f%%)", MODES[i], got, DASH.dist, ratio * 100))
                 if ratio > bestRatio then bestRatio, best = ratio, i end
             else
                 print("[SVD] " .. MODES[i] .. ": нет опоры, пропуск")
@@ -1261,20 +1310,6 @@ local function healAction()
     end
 end
 
-local function bindHeal()
-    pcall(function() CAS:UnbindAction("SVDHeal") end)
-    if not S.healOn then return end
-    pcall(function()
-        CAS:BindActionAtPriority("SVDHeal", function(_, state)
-            if state ~= Enum.UserInputState.Begin then return Enum.ContextActionResult.Pass end
-            if S.dashCapturing then return Enum.ContextActionResult.Pass end
-            if UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
-            healAction()
-            return Enum.ContextActionResult.Pass
-        end, false, Enum.ContextActionPriority.High.Value, S.healKey)
-    end)
-end
-
 task.spawn(function()
     while true do
         task.wait(0.4)
@@ -1307,11 +1342,14 @@ local function enforce()
         end
     end
     if n > 0 then pcall(cleanupParts, list) end
-    if CONFIG.esp or CONFIG.espNpc then
-        for _, e in ipairs(espTargets()) do
-            local on = e[2] and CONFIG.espNpc or CONFIG.esp
-            pcall(applyEsp, e[1], on, e[2] and S.npcColor or nil)
+    if CONFIG.esp then
+        for _, p in ipairs(Players:GetPlayers()) do
+            local c = p.Character
+            if c and c:FindFirstChild("Head") then pcall(applyEsp, c, true, nil) end
         end
+    end
+    if CONFIG.espNpc then
+        for _, m in ipairs(npcTargets()) do pcall(applyEsp, m, true, S.npcColor) end
     end
     if S.third then
         if LP.CameraMode ~= Enum.CameraMode.Classic then pcall(function() LP.CameraMode = Enum.CameraMode.Classic end) end
@@ -1608,6 +1646,43 @@ local function setTab(id)
     end
 end
 
+-- ================= бинды =================
+local function bindAction(name, keyRef, handler)
+    pcall(function() CAS:UnbindAction(name) end)
+    pcall(function()
+        CAS:BindActionAtPriority(name, function(_, state, input)
+            if state ~= Enum.UserInputState.Begin then return Enum.ContextActionResult.Pass end
+            if UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
+            if S.dashCapturing then return Enum.ContextActionResult.Pass end
+            if input.KeyCode ~= keyRef() then return Enum.ContextActionResult.Pass end
+            handler()
+            return Enum.ContextActionResult.Sink
+        end, false, Enum.ContextActionPriority.High.Value, keyRef())
+    end)
+end
+
+local function bindMenu()
+    bindAction("SVDMenu", function() return S.menuKey end, function() setOpen() end)
+end
+
+local function bindCamKey()
+    bindAction("SVDCam", function() return S.camKey end, function()
+        if S.setThird then S.setThird(not S.third) else applyThird(not S.third) end
+    end)
+end
+
+local function bindDash()
+    pcall(function() CAS:UnbindAction("SVDDash") end)
+    if not S.dashOn then return end
+    bindAction("SVDDash", function() return S.dashKey end, function() doDash() end)
+end
+
+local function bindHeal()
+    pcall(function() CAS:UnbindAction("SVDHeal") end)
+    if not S.healOn then return end
+    bindAction("SVDHeal", function() return S.healKey end, function() healAction() end)
+end
+
 local function build()
     S.gui = Instance.new("ScreenGui")
     S.gui.Name = "SleepVD"
@@ -1816,8 +1891,21 @@ local function build()
     end)
     S.setEspNpc = row("Киллер и NPC", CONFIG.espNpc, function(v)
         CONFIG.espNpc = v
+        S.npcCache = nil
         refreshEsp()
         status(v and "esp киллера вкл" or "esp киллера выкл")
+    end)
+    button("Найти киллера (в консоль)", function()
+        local found = 0
+        for _, d in ipairs(WS:GetDescendants()) do
+            if found > 60 then break end
+            if d:IsA("Model") and d:FindFirstChildOfClass("Humanoid") and d ~= LP.Character then
+                print("[SVD] кандидат:", d:GetFullName())
+                found = found + 1
+            end
+        end
+        print("[SVD] всего кандидатов:", found)
+        status("кандидатов: " .. found .. " (F9)")
     end)
 
     local swWrap = Instance.new("Frame")
@@ -1829,7 +1917,7 @@ local function build()
     swGrid.CellPadding = UDim2.fromOffset(4, 4)
     swGrid.FillDirectionMaxCells = 8
 
-    local SWATCH = {
+    for _, sc in ipairs({
         { "сталь", Color3.fromRGB(150, 180, 205) },
         { "лёд",   Color3.fromRGB(140, 215, 235) },
         { "изумруд", Color3.fromRGB(110, 210, 150) },
@@ -1838,8 +1926,7 @@ local function build()
         { "кровь",  Color3.fromRGB(220, 80, 85) },
         { "аметист", Color3.fromRGB(185, 130, 235) },
         { "белый",  Color3.fromRGB(240, 244, 250) },
-    }
-    for _, sc in ipairs(SWATCH) do
+    }) do
         local b = Instance.new("TextButton")
         b.BackgroundColor3 = sc[2]
         b.BorderSizePixel = 0
@@ -1891,7 +1978,7 @@ local function build()
             CONFIG.espNpc = true
             if S.setEspNpc then S.setEspNpc(true) else refreshEsp() end
             refreshEsp()
-            status("цвет esp киллера: " .. sc[1])
+            status("цвет киллера: " .. sc[1])
         end)
         b.MouseEnter:Connect(function() bs.Color = ACC2 end)
         b.MouseLeave:Connect(function() bs.Color = LINE end)
@@ -1988,7 +2075,7 @@ local function build()
     section("камера")
     slider("FOV", 40, 120, S.fovTarget, function(v) S.fovTarget = v applyFov() end, 1)
     section("третье лицо")
-    S.setThird = row("Третье лицо (X)", S.third, function(v)
+    S.setThird = row("Третье лицо", S.third, function(v)
         applyThird(v)
         status(v and "камера: третье лицо" or "камера: обычная")
     end)
@@ -2026,6 +2113,26 @@ local function build()
         status(v and "здоровье зафиксировано" or "здоровье свободно")
     end)
     button("Просканировать опасные части", function() scanHazards() status("скан выполнен") end)
+
+    section("бинды")
+    local menuBtn = button("Меню: " .. S.menuKey.Name, function()
+        menuBtn.Text = "нажми клавишу..."
+        captureKey(function(k)
+            S.menuKey = k
+            menuBtn.Text = "Меню: " .. k.Name
+            bindMenu()
+            status("меню на " .. k.Name)
+        end)
+    end)
+    local camBtn = button("Камера: " .. S.camKey.Name, function()
+        camBtn.Text = "нажми клавишу..."
+        captureKey(function(k)
+            S.camKey = k
+            camBtn.Text = "Камера: " .. k.Name
+            bindCamKey()
+            status("камера на " .. k.Name)
+        end)
+    end)
 
     section("сброс")
     button("Убрать всё", function()
@@ -2084,7 +2191,7 @@ local function build()
         pcall(function() RunS:UnbindFromRenderStep("SVDEnforce") end)
         pcall(function() RunS:UnbindFromRenderStep("SVDDash") end)
         pcall(function() CAS:UnbindAction("SVDMenu") end)
-        pcall(function() CAS:UnbindAction("SVDThird") end)
+        pcall(function() CAS:UnbindAction("SVDCam") end)
         pcall(function() CAS:UnbindAction("SVDDash") end)
         pcall(function() CAS:UnbindAction("SVDHeal") end)
         if S.partsFolder then
@@ -2101,29 +2208,8 @@ if not okBuild then
     showFatal("сборка меню:\n" .. tostring(buildErr))
 end
 
-pcall(function()
-    CAS:BindActionAtPriority("SVDMenu", function(_, state, input)
-        if state ~= Enum.UserInputState.Begin then return Enum.ContextActionResult.Pass end
-        if UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
-        if input.KeyCode == Enum.KeyCode.Z then
-            setOpen()
-            return Enum.ContextActionResult.Sink
-        end
-        return Enum.ContextActionResult.Pass
-    end, false, Enum.ContextActionPriority.High.Value, Enum.KeyCode.Z)
-end)
-
-pcall(function()
-    CAS:BindActionAtPriority("SVDThird", function(_, state, input)
-        if state ~= Enum.UserInputState.Begin then return Enum.ContextActionResult.Pass end
-        if UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
-        if input.KeyCode == Enum.KeyCode.X then
-            if S.setThird then S.setThird(not S.third) else applyThird(not S.third) end
-            return Enum.ContextActionResult.Sink
-        end
-        return Enum.ContextActionResult.Pass
-    end, false, Enum.ContextActionPriority.High.Value, Enum.KeyCode.X)
-end)
+bindMenu()
+bindCamKey()
 
 pcall(getFolder)
 
