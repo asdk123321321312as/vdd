@@ -14,10 +14,10 @@ local function showFatal(msg)
         local f = Instance.new("Frame")
         f.Size = UDim2.new(0, 520, 0, 170)
         f.Position = UDim2.fromOffset(20, 20)
-        f.BackgroundColor3 = Color3.fromRGB(10, 16, 28)
+        f.BackgroundColor3 = Color3.fromRGB(20, 23, 28)
         f.BorderSizePixel = 0
         f.Parent = g
-        Instance.new("UICorner", f).CornerRadius = UDim.new(0, 10)
+        Instance.new("UICorner", f).CornerRadius = UDim.new(0, 8)
         local t = Instance.new("TextLabel")
         t.Size = UDim2.new(1, -16, 1, -16)
         t.Position = UDim2.fromOffset(8, 8)
@@ -27,19 +27,19 @@ local function showFatal(msg)
         t.TextWrapped = true
         t.TextXAlignment = Enum.TextXAlignment.Left
         t.TextYAlignment = Enum.TextYAlignment.Top
-        t.TextColor3 = Color3.fromRGB(150, 205, 255)
+        t.TextColor3 = Color3.fromRGB(170, 190, 210)
         t.Text = "SLEEPVD ERROR\n\n" .. tostring(msg)
         t.Parent = f
         local b = Instance.new("TextButton")
         b.Size = UDim2.fromOffset(70, 20)
         b.Position = UDim2.new(1, -78, 1, -26)
-        b.BackgroundColor3 = Color3.fromRGB(28, 46, 74)
-        b.TextColor3 = Color3.fromRGB(180, 220, 255)
+        b.BackgroundColor3 = Color3.fromRGB(44, 52, 62)
+        b.TextColor3 = Color3.fromRGB(200, 210, 220)
         b.Font = Enum.Font.GothamBold
         b.TextSize = 10
         b.Text = "закрыть"
         b.Parent = f
-        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
         b.MouseButton1Click:Connect(function() g:Destroy() end)
         g.Parent = parent
     end)
@@ -69,21 +69,22 @@ local waited = 0
 while not LP and waited < 20 do task.wait(0.1) waited = waited + 0.1 LP = Players.LocalPlayer end
 if not LP then error("LocalPlayer не найден") end
 
-local ACCENT  = Color3.fromRGB(88, 168, 255)
-local ACCENT2 = Color3.fromRGB(120, 220, 255)
-local ACCENT3 = Color3.fromRGB(58, 118, 200)
-local BG      = Color3.fromRGB(8, 11, 19)
-local ROW     = Color3.fromRGB(17, 24, 38)
-local OFF     = Color3.fromRGB(36, 47, 66)
-local STROKE  = Color3.fromRGB(42, 60, 88)
-local TEXT    = Color3.fromRGB(230, 240, 252)
-local SUB     = Color3.fromRGB(118, 138, 164)
-local OKC     = Color3.fromRGB(105, 220, 175)
-local WARNC   = Color3.fromRGB(255, 186, 96)
+-- тусклая деловая палитра
+local BG    = Color3.fromRGB(21, 24, 29)
+local SIDE  = Color3.fromRGB(26, 30, 36)
+local CARD  = Color3.fromRGB(32, 37, 44)
+local CARD2 = Color3.fromRGB(38, 44, 52)
+local LINE  = Color3.fromRGB(46, 53, 62)
+local ACC   = Color3.fromRGB(104, 136, 164)
+local ACC2  = Color3.fromRGB(140, 168, 192)
+local TXT   = Color3.fromRGB(204, 212, 221)
+local SUB   = Color3.fromRGB(122, 132, 144)
+local OK    = Color3.fromRGB(122, 172, 146)
+local WARN  = Color3.fromRGB(198, 162, 108)
 
-local DASH_SPEED = 45
+local CONFIG = { headless = false, korblox = false, force = false, glow = false }
 
-local CONFIG = { headless = false, korblox = false, force = false }
+local DASH = { dist = 10, cool = 0.9, mul = 1.9 }
 
 local status
 
@@ -94,12 +95,14 @@ local S = {
     savedMesh = setmetatable({}, { __mode = "k" }), watched = setmetatable({}, { __mode = "k" }),
     enfAcc = 0, bound = false,
 
-    dashOn = false, dashKey = Enum.KeyCode.Q, dashDist = 10, dashCool = 0.8,
+    dashOn = false, dashKey = Enum.KeyCode.Q,
     dashCd = 0, dashActive = false, dashT = 0, dashDur = 0.2, dashDir = nil,
-    dashSavedWS = 16, dashSavedAuto = true, dashCapturing = false, diagRunning = false,
-    dashPeak = 34, dashSmooth = 1, dashSafe = true, dashPeakNow = nil,
+    dashBase = 16, dashPeakNow = 18, dashDistNow = 0, dashStartPos = nil,
+    dashSavedAuto = true, dashCapturing = false, diagRunning = false,
 
     healOn = false, healKey = Enum.KeyCode.H, healCd = 0, hpHoldUntil = 0,
+
+    glowColor = Color3.fromRGB(150, 180, 205), glowBright = 2, glowRange = 10,
 
     fovTarget = 70, fovWriting = false,
     third = false, camMode = nil, camMin = nil, camMax = nil,
@@ -113,10 +116,10 @@ local S = {
 
     protect = false, holdHp = false, hpGuard = false, touchAttr = "VDOrigTouch",
 
-    gui = nil, shell = nil, panel = nil, pages = {}, tabBtns = {}, activeTab = nil,
+    gui = nil, shell = nil, panel = nil, pages = {}, tabBtns = {}, activeTab = nil, pageTitle = nil,
     statusLabel = nil, statusToken = 0, open = false,
     setHeadless = nil, setKor = nil, setForce = nil, setDash = nil, setThird = nil,
-    setBoost = nil, setProtect = nil, setHoldHp = nil, setHeal = nil, setDashSafe = nil,
+    setBoost = nil, setProtect = nil, setHoldHp = nil, setHeal = nil, setGlow = nil,
 }
 
 local HAZ = { "kill","damage","dmg","hurt","lava","spike","saw","trap","hazard","death","die",
@@ -250,6 +253,49 @@ local function applyHeadless(char, on)
             if d:IsA("BasePart") or d:IsA("Decal") then setHidden(d, on) end
         end
     end
+end
+
+-- ================= свечение =================
+local function applyGlow(char, on)
+    if not char then return end
+    local root = char:FindFirstChild("HumanoidRootPart")
+    local hl = char:FindFirstChild("SVDGlow")
+    local lt = root and root:FindFirstChild("SVDGlowLight")
+
+    if not on then
+        if hl then pcall(function() hl:Destroy() end) end
+        if lt then pcall(function() lt:Destroy() end) end
+        return
+    end
+
+    if not hl then
+        hl = Instance.new("Highlight")
+        hl.Name = "SVDGlow"
+        hl.DepthMode = Enum.HighlightDepthMode.Occluded
+        hl.Adornee = char
+        hl.Parent = char
+    end
+    hl.FillColor = S.glowColor
+    hl.OutlineColor = S.glowColor
+    hl.FillTransparency = 0.6
+    hl.OutlineTransparency = 0.2
+
+    if root then
+        if not lt then
+            lt = Instance.new("PointLight")
+            lt.Name = "SVDGlowLight"
+            lt.Shadows = false
+            lt.Parent = root
+        end
+        lt.Color = S.glowColor
+        lt.Brightness = S.glowBright
+        lt.Range = S.glowRange
+    end
+end
+
+local function refreshGlow()
+    local list = targets()
+    for i = 1, #list do pcall(applyGlow, list[i], CONFIG.glow) end
 end
 
 -- ================= папка =================
@@ -412,7 +458,7 @@ local function cleanupParts(list)
     end
 end
 
--- ================= дэш через Humanoid (плавный) =================
+-- ================= дэш =================
 local function speedHum()
     local char = LP.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -458,26 +504,57 @@ local function smoothStep(p)
     return p * p * (3 - 2 * p)
 end
 
+local function dashPeak(base)
+    local p = base * DASH.mul
+    if p < base + 5 then p = base + 5 end
+    if p > 62 then p = 62 end
+    return p
+end
+
 local function restoreDash(hum)
     if not hum or not hum.Parent then return end
     pcall(function()
-        hum.WalkSpeed = S.dashSavedWS or 16
+        hum.WalkSpeed = S.dashBase or 16
         hum.AutoRotate = S.dashSavedAuto ~= false
+    end)
+end
+
+local function calibrate()
+    local startPos = S.dashStartPos
+    local want = S.dashDistNow or 0
+    S.dashStartPos = nil
+    if not startPos or want < 3 then return end
+    task.delay(0.34, function()
+        if playerMoving() then return end
+        local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+        local root = hum and hum.RootPart
+        if not root then return end
+        local d = root.Position - startPos
+        local got = Vector3.new(d.X, 0, d.Z).Magnitude
+        if got < want * 0.55 then
+            local nm = math.max(1.2, DASH.mul * 0.85)
+            if nm < DASH.mul - 0.01 then
+                DASH.mul = nm
+                status(string.format("сервер вернул: пик снижен x%.2f", DASH.mul), WARN)
+            end
+        elseif got > want * 0.9 and DASH.mul < 3.2 then
+            DASH.mul = math.min(3.2, DASH.mul + 0.04)
+        end
     end)
 end
 
 local function endDash()
     S.dashActive = false
-    S.dashPeakNow = nil
     local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
     if not hum then return end
     restoreDash(hum)
     if not playerMoving() then
-        task.delay(0.06, function()
+        task.delay(0.05, function()
             local h = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
             if h and not S.dashActive then pcall(function() h:Move(Vector3.zero, false) end) end
         end)
     end
+    calibrate()
 end
 
 local function doDash()
@@ -485,33 +562,26 @@ local function doDash()
     if os.clock() < S.dashCd then return end
     local hum, root = speedHum()
     if not hum or not root then return end
-    if hum.FloorMaterial == Enum.Material.Air then
-        status("дэш только с земли", WARNC)
-        return
-    end
+    if hum.FloorMaterial == Enum.Material.Air then status("дэш только с земли", WARN) return end
     local dir = dashDir()
     if not dir then return end
-    local dist = dashClamp(root, dir, S.dashDist)
+    local dist = dashClamp(root, dir, DASH.dist)
     if dist < 1 then return end
 
     local base = hum.WalkSpeed
     if base < 1 then base = 16 end
-    local peak = S.dashPeak or (base + 18)
-    if peak <= base then peak = base + 18 end
-    if S.dashSafe then
-        local capSafe = base + 14
-        if peak > capSafe then peak = capSafe end
-    end
-    if peak > 80 then peak = 80 end
+    local peak = dashPeak(base)
 
-    S.dashSavedWS = base
-    S.dashSavedAuto = hum.AutoRotate
-    S.dashDir = dir
+    S.dashBase = base
     S.dashPeakNow = peak
+    S.dashDir = dir
+    S.dashDistNow = dist
+    S.dashStartPos = root.Position
     S.dashT = 0
-    S.dashDur = math.clamp(dist / peak * 1.8 * (S.dashSmooth or 1), 0.28, 0.9)
+    S.dashDur = math.clamp(dist / ((base + peak) * 0.5), 0.26, 0.8)
     S.dashActive = true
-    S.dashCd = os.clock() + S.dashCool
+    S.dashCd = os.clock() + DASH.cool
+    S.dashSavedAuto = hum.AutoRotate
 
     pcall(function()
         hum.AutoRotate = true
@@ -524,17 +594,17 @@ local function dashStep(dt)
     if not S.dashActive then return end
     if not S.dashOn then endDash() return end
     local hum, root = speedHum()
-    if not hum or not root then endDash() return end
+    if not hum or not root then S.dashActive = false return end
 
     S.dashT = S.dashT + dt
     local dur = S.dashDur
     if S.dashT >= dur then endDash() return end
 
-    local base = S.dashSavedWS or 16
-    local peak = S.dashPeakNow or (base + 18)
+    local base = S.dashBase or 16
+    local peak = S.dashPeakNow or (base + 6)
     local t = S.dashT
-    local accel = math.clamp(dur * 0.32, 0.1, 0.32)
-    local decel = math.clamp(dur * 0.36, 0.12, 0.36)
+    local accel = dur * 0.42
+    local decel = dur * 0.42
 
     local target
     if t < accel then
@@ -545,7 +615,6 @@ local function dashStep(dt)
         target = peak
     end
     if target < base then target = base end
-    if target > 0.98 * peak and t < accel * 0.5 then target = math.min(target, base + 0.5) end
 
     pcall(function()
         hum.WalkSpeed = target
@@ -614,39 +683,22 @@ local function diagnose()
         local back = (root.Position - p0).Magnitude
         print("[SVD] 2) сдвиг на 10 studs, откат за 0.7с:", string.format("%.1f studs", back))
 
-        local names = {}
-        local function scan(container)
-            for _, d in ipairs(container:GetDescendants()) do
-                if d:IsA("Script") or d:IsA("LocalScript") then
-                    local n = d.Name:lower()
-                    if n:find("anticheat") or n:find("anti") or n:find("exploit") or n:find("guard")
-                        or n:find("protect") or n:find("movement") or n:find("controller") or n:find("character") then
-                        table.insert(names, d:GetFullName())
-                        if #names > 20 then return end
-                    end
-                end
-            end
-        end
-        pcall(scan, game:GetService("ServerScriptService"))
-        pcall(scan, game:GetService("ReplicatedStorage"))
-        pcall(scan, WS)
-        print("[SVD] 3) скриптов контроля движения найдено:", #names)
-        for i = 1, math.min(#names, 8) do print("      ", names[i]) end
-
-        local verdict
+        local verdict, mul
         if not stick and back > 4 then
-            verdict = "жёсткий контроль. Держи мягкий режим, пик 24, плавность 1.6"
+            verdict, mul = "жёсткий контроль: пик x1.2, дистанция 6", 1.2
         elseif not stick then
-            verdict = "карта переписывает WalkSpeed. Мягкий режим обязателен, пик 26"
+            verdict, mul = "карта переписывает скорость: пик x1.3, дистанция 6", 1.3
         elseif back > 4 then
-            verdict = "сервер возвращает позицию. Дистанция 6-8, плавность 1.4"
+            verdict, mul = "сервер возвращает позицию: пик x1.5, дистанция 7", 1.5
         elseif back > 1.5 then
-            verdict = "умеренный возврат. Пик 30, плавность 1.2"
+            verdict, mul = "умеренный возврат: пик x1.9, дистанция 9", 1.9
         else
-            verdict = "возврат слабый. Можно пик 45 и плавность 0.9"
+            verdict, mul = "возврат слабый: пик x2.6, дистанция 14", 2.6
         end
+        DASH.mul = mul
+        DASH.dist = (mul <= 1.3) and 6 or (mul <= 1.5 and 7 or (mul <= 1.9 and 9 or 14))
         print("[SVD] ВЕРДИКТ:", verdict)
-        status(verdict, OKC)
+        status(verdict .. " (применено)", OK)
         S.diagRunning = false
     end)
 end
@@ -988,7 +1040,6 @@ local function heal()
     if hum and hum.Health > 0 then pcall(function() hum.Health = hum.MaxHealth end) end
 end
 
--- адреналин: лежишь -> встаёшь раненым, ранен -> полный хил
 local DOWN_FLAGS = { "downed", "isdowned", "knocked", "ragdoll", "isragdoll", "incapacitated",
                      "dead", "reviving", "unconscious", "lying", "knockdown" }
 
@@ -1051,10 +1102,9 @@ local function rampHealth(hum, target)
             pcall(function() hum.Health = target end)
             return
         end
-        local steps = 10
-        for i = 1, steps do
+        for i = 1, 10 do
             if not hum.Parent then return end
-            pcall(function() hum.Health = cur + (target - cur) * (i / steps) end)
+            pcall(function() hum.Health = cur + (target - cur) * (i / 10) end)
             task.wait(0.025)
         end
         pcall(function() hum.Health = target end)
@@ -1074,10 +1124,10 @@ local function healAction()
     if downedNow(char, hum) then
         tryGetUp(char, hum, hum.RootPart)
         rampHealth(hum, math.max(max * 0.5, 1))
-        status("поднялся: ранен", ACCENT2)
+        status("поднялся: ранен", ACC2)
     elseif hum.Health < max - 0.5 then
         rampHealth(hum, max)
-        status("вылечен полностью", OKC)
+        status("вылечен полностью", OK)
     else
         status("здоровье уже полное")
     end
@@ -1121,11 +1171,12 @@ local function enforce()
     if not S.partsFolder or not S.partsFolder.Parent then pcall(getFolder) end
     local list = targets()
     local n = #list
-    if n > 0 and (CONFIG.headless or CONFIG.korblox) then
+    if n > 0 and (CONFIG.headless or CONFIG.korblox or CONFIG.glow) then
         for i = 1, n do
             local c = list[i]
             if CONFIG.headless then pcall(applyHeadless, c, true) end
             if CONFIG.korblox then pcall(applyKor, c, true) end
+            if CONFIG.glow then pcall(applyGlow, c, true) end
         end
     end
     if n > 0 then pcall(cleanupParts, list) end
@@ -1219,14 +1270,14 @@ status = function(text, color)
     S.statusToken = S.statusToken + 1
     local token = S.statusToken
     S.statusLabel.Text = text
-    S.statusLabel.TextColor3 = color or ACCENT
+    S.statusLabel.TextColor3 = color or SUB
     tw(S.statusLabel, 0.12, { TextTransparency = 0 })
     task.delay(1.8, function() if S.statusToken == token then tw(S.statusLabel, 0.5, { TextTransparency = 1 }) end end)
 end
 
 local function section(text)
     local f = Instance.new("Frame")
-    f.Size = UDim2.new(1, -8, 0, 18)
+    f.Size = UDim2.new(1, -16, 0, 20)
     f.BackgroundTransparency = 1
     f.Parent = S.panel
     local l = Instance.new("TextLabel")
@@ -1235,52 +1286,62 @@ local function section(text)
     l.BackgroundTransparency = 1
     l.Font = Enum.Font.GothamBold
     l.TextSize = 9
-    l.TextColor3 = ACCENT3
+    l.TextColor3 = SUB
     l.TextXAlignment = Enum.TextXAlignment.Left
-    l.Text = text
+    l.Text = string.upper(text)
     l.Parent = f
+    local ln = Instance.new("Frame")
+    ln.Size = UDim2.new(1, 0, 0, 1)
+    ln.Position = UDim2.new(0, 0, 1, -1)
+    ln.BackgroundColor3 = LINE
+    ln.BorderSizePixel = 0
+    ln.Parent = f
 end
 
-local function row(text, default, cb, h)
+local function card(h)
     local r = Instance.new("Frame")
-    r.Size = UDim2.new(1, -8, 0, h or 30)
-    r.BackgroundColor3 = ROW
+    r.Size = UDim2.new(1, -16, 0, h or 28)
+    r.BackgroundColor3 = CARD
     r.BorderSizePixel = 0
     r.ClipsDescendants = true
     r.Parent = S.panel
-    Instance.new("UICorner", r).CornerRadius = UDim.new(0, 8)
+    Instance.new("UICorner", r).CornerRadius = UDim.new(0, 5)
+    return r
+end
 
+local function row(text, default, cb, h)
+    local r = card(h)
     local l = Instance.new("TextLabel")
-    l.Size = UDim2.new(1, -56, 1, 0)
+    l.Size = UDim2.new(1, -58, 1, 0)
     l.Position = UDim2.fromOffset(10, 0)
     l.BackgroundTransparency = 1
-    l.Font = Enum.Font.GothamSemibold
-    l.TextSize = 12
-    l.TextColor3 = TEXT
+    l.Font = Enum.Font.GothamMedium
+    l.TextSize = 11
+    l.TextColor3 = TXT
     l.TextXAlignment = Enum.TextXAlignment.Left
     l.Text = text
     l.Parent = r
 
     local t = Instance.new("Frame")
-    t.Size = UDim2.fromOffset(32, 16)
-    t.Position = UDim2.new(1, -42, 0.5, -8)
-    t.BackgroundColor3 = default and ACCENT or OFF
+    t.Size = UDim2.fromOffset(28, 14)
+    t.Position = UDim2.new(1, -38, 0.5, -7)
+    t.BackgroundColor3 = default and ACC or CARD2
     t.BorderSizePixel = 0
     t.Parent = r
-    Instance.new("UICorner", t).CornerRadius = UDim.new(1, 0)
+    Instance.new("UICorner", t).CornerRadius = UDim.new(0, 7)
 
     local k = Instance.new("Frame")
     k.Size = UDim2.fromOffset(10, 10)
-    k.Position = default and UDim2.fromOffset(19, 3) or UDim2.fromOffset(3, 3)
-    k.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    k.Position = default and UDim2.fromOffset(16, 2) or UDim2.fromOffset(2, 2)
+    k.BackgroundColor3 = default and Color3.fromRGB(235, 240, 246) or SUB
     k.BorderSizePixel = 0
     k.Parent = t
     Instance.new("UICorner", k).CornerRadius = UDim.new(1, 0)
 
     local state = default
     local function paint(v)
-        tw(t, 0.16, { BackgroundColor3 = v and ACCENT or OFF })
-        twe(k, 0.2, { Position = v and UDim2.fromOffset(19, 3) or UDim2.fromOffset(3, 3) }, Enum.EasingStyle.Back)
+        tw(t, 0.14, { BackgroundColor3 = v and ACC or CARD2 })
+        tw(k, 0.14, { Position = v and UDim2.fromOffset(16, 2) or UDim2.fromOffset(2, 2), BackgroundColor3 = v and Color3.fromRGB(235, 240, 246) or SUB })
     end
 
     local btn = Instance.new("TextButton")
@@ -1297,18 +1358,13 @@ local function row(text, default, cb, h)
 end
 
 local function button(text, cb, highlight)
-    local r = Instance.new("Frame")
-    r.Size = UDim2.new(1, -8, 0, 26)
-    r.BackgroundColor3 = ROW
-    r.BorderSizePixel = 0
-    r.Parent = S.panel
-    Instance.new("UICorner", r).CornerRadius = UDim.new(0, 8)
+    local r = card(24)
     local l = Instance.new("TextLabel")
     l.Size = UDim2.fromScale(1, 1)
     l.BackgroundTransparency = 1
-    l.Font = Enum.Font.GothamSemibold
+    l.Font = Enum.Font.GothamMedium
     l.TextSize = 11
-    l.TextColor3 = highlight and ACCENT or TEXT
+    l.TextColor3 = highlight and ACC2 or TXT
     l.Text = text
     l.Parent = r
     local btn = Instance.new("TextButton")
@@ -1316,55 +1372,47 @@ local function button(text, cb, highlight)
     btn.BackgroundTransparency = 1
     btn.Text = ""
     btn.Parent = r
-    btn.MouseButton1Click:Connect(function()
-        tw(l, 0.1, { TextColor3 = OKC })
-        task.delay(0.25, function() tw(l, 0.2, { TextColor3 = highlight and ACCENT or TEXT }) end)
-        task.spawn(function() pcall(cb) end)
-    end)
+    btn.MouseEnter:Connect(function() tw(r, 0.12, { BackgroundColor3 = CARD2 }) end)
+    btn.MouseLeave:Connect(function() tw(r, 0.12, { BackgroundColor3 = CARD }) end)
+    btn.MouseButton1Click:Connect(function() task.spawn(function() pcall(cb) end) end)
     return l
 end
 
 local function slider(text, min, max, default, cb, step, fmt)
-    local r = Instance.new("Frame")
-    r.Size = UDim2.new(1, -8, 0, 40)
-    r.BackgroundColor3 = ROW
-    r.BorderSizePixel = 0
-    r.Parent = S.panel
-    Instance.new("UICorner", r).CornerRadius = UDim.new(0, 8)
-
+    local r = card(38)
     local l = Instance.new("TextLabel")
-    l.Size = UDim2.new(1, -50, 0, 16)
+    l.Size = UDim2.new(1, -50, 0, 15)
     l.Position = UDim2.fromOffset(10, 5)
     l.BackgroundTransparency = 1
-    l.Font = Enum.Font.GothamSemibold
+    l.Font = Enum.Font.GothamMedium
     l.TextSize = 11
-    l.TextColor3 = TEXT
+    l.TextColor3 = TXT
     l.TextXAlignment = Enum.TextXAlignment.Left
     l.Text = text
     l.Parent = r
 
     local v = Instance.new("TextLabel")
-    v.Size = UDim2.fromOffset(44, 16)
+    v.Size = UDim2.fromOffset(44, 15)
     v.Position = UDim2.new(1, -52, 0, 5)
     v.BackgroundTransparency = 1
     v.Font = Enum.Font.GothamBold
     v.TextSize = 11
-    v.TextColor3 = ACCENT
+    v.TextColor3 = ACC2
     v.TextXAlignment = Enum.TextXAlignment.Right
     v.Text = fmt and fmt(default) or tostring(default)
     v.Parent = r
 
     local bar = Instance.new("Frame")
-    bar.Size = UDim2.new(1, -20, 0, 4)
-    bar.Position = UDim2.fromOffset(10, 27)
-    bar.BackgroundColor3 = OFF
+    bar.Size = UDim2.new(1, -20, 0, 3)
+    bar.Position = UDim2.fromOffset(10, 26)
+    bar.BackgroundColor3 = CARD2
     bar.BorderSizePixel = 0
     bar.Parent = r
     Instance.new("UICorner", bar).CornerRadius = UDim.new(1, 0)
 
     local fill = Instance.new("Frame")
     fill.Size = UDim2.fromScale((default - min) / (max - min), 1)
-    fill.BackgroundColor3 = ACCENT
+    fill.BackgroundColor3 = ACC
     fill.BorderSizePixel = 0
     fill.Parent = bar
     Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
@@ -1401,16 +1449,12 @@ local function setOpen(force)
     S.open = (force ~= nil) and force or (not S.open)
     if S.open then
         S.shell.Visible = true
-        S.shell.BackgroundTransparency = 1
-        S.shell.Size = UDim2.fromOffset(432, 300)
-        TweenS:Create(S.shell, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-            BackgroundTransparency = 0.05, Size = UDim2.fromOffset(470, 330),
+        S.shell.Position = UDim2.fromOffset(60, 90)
+        TweenS:Create(S.shell, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+            Position = UDim2.fromOffset(40, 70),
         }):Play()
     else
-        TweenS:Create(S.shell, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
-            BackgroundTransparency = 1, Size = UDim2.fromOffset(442, 310),
-        }):Play()
-        task.delay(0.18, function() if not S.open and S.shell then S.shell.Visible = false end end)
+        task.delay(0.1, function() if not S.open and S.shell then S.shell.Visible = false end end)
     end
 end
 
@@ -1418,8 +1462,16 @@ local function setTab(id)
     S.activeTab = id
     for k, p in pairs(S.pages) do p.Visible = (k == id) end
     for k, b in pairs(S.tabBtns) do
-        if k == id then tw(b, 0.16, { BackgroundColor3 = ACCENT, TextColor3 = BG })
-        else tw(b, 0.16, { BackgroundColor3 = ROW, TextColor3 = SUB }) end
+        if k == id then
+            b.BackgroundColor3 = CARD
+            b.TextColor3 = TXT
+        else
+            b.BackgroundColor3 = SIDE
+            b.TextColor3 = SUB
+        end
+    end
+    for _, t in ipairs(TABS) do
+        if t.id == id and S.pageTitle then S.pageTitle.Text = string.upper(t.label) end
     end
 end
 
@@ -1434,179 +1486,179 @@ local function build()
     if not stealthGui(S.gui) then S.gui.Parent = LP:WaitForChild("PlayerGui") end
 
     local shell = Instance.new("Frame")
-    shell.Position = UDim2.fromOffset(20, 70)
-    shell.Size = UDim2.fromOffset(470, 330)
+    shell.Position = UDim2.fromOffset(40, 70)
+    shell.Size = UDim2.fromOffset(566, 348)
     shell.BackgroundColor3 = BG
-    shell.BackgroundTransparency = 0.05
     shell.BorderSizePixel = 0
     shell.Visible = false
     shell.Parent = S.gui
     S.shell = shell
-    Instance.new("UICorner", shell).CornerRadius = UDim.new(0, 14)
-
-    local bg = Instance.new("UIGradient")
-    bg.Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0, Color3.fromRGB(18, 32, 54)),
-        ColorSequenceKeypoint.new(0.55, Color3.fromRGB(10, 15, 25)),
-        ColorSequenceKeypoint.new(1, Color3.fromRGB(7, 9, 15)),
-    })
-    bg.Rotation = 90
-    bg.Parent = shell
-
+    Instance.new("UICorner", shell).CornerRadius = UDim.new(0, 8)
     local st = Instance.new("UIStroke", shell)
+    st.Color = LINE
     st.Thickness = 1
-    st.Transparency = 0.15
-    local stg = Instance.new("UIGradient")
-    stg.Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0, ACCENT2),
-        ColorSequenceKeypoint.new(0.5, ACCENT3),
-        ColorSequenceKeypoint.new(1, ACCENT),
-    })
-    stg.Rotation = 45
-    stg.Parent = st
 
-    local head = Instance.new("Frame")
-    head.Size = UDim2.new(1, 0, 0, 40)
-    head.BackgroundTransparency = 1
-    head.Parent = shell
+    -- боковая панель
+    local side = Instance.new("Frame")
+    side.Size = UDim2.new(0, 132, 1, 0)
+    side.BackgroundColor3 = SIDE
+    side.BorderSizePixel = 0
+    side.Parent = shell
+    Instance.new("UICorner", side).CornerRadius = UDim.new(0, 8)
 
-    local dot = Instance.new("Frame")
-    dot.Size = UDim2.fromOffset(7, 7)
-    dot.Position = UDim2.fromOffset(16, 17)
-    dot.BackgroundColor3 = ACCENT2
-    dot.BorderSizePixel = 0
-    dot.Parent = head
-    Instance.new("UICorner", dot).CornerRadius = UDim.new(1, 0)
-    task.spawn(function()
-        while dot.Parent do
-            twe(dot, 0.85, { BackgroundTransparency = 0.6 })
-            task.wait(0.9)
-            twe(dot, 0.85, { BackgroundTransparency = 0 })
-            task.wait(0.9)
-        end
-    end)
+    local sideCover = Instance.new("Frame")
+    sideCover.Size = UDim2.new(0, 8, 1, 0)
+    sideCover.Position = UDim2.new(1, -8, 0, 0)
+    sideCover.BackgroundColor3 = SIDE
+    sideCover.BorderSizePixel = 0
+    sideCover.Parent = side
 
-    local title = Instance.new("TextLabel")
-    title.Size = UDim2.new(1, -80, 0, 14)
-    title.Position = UDim2.fromOffset(29, 9)
-    title.BackgroundTransparency = 1
-    title.Font = Enum.Font.GothamBlack
-    title.TextSize = 13
-    title.TextColor3 = TEXT
-    title.TextXAlignment = Enum.TextXAlignment.Left
-    title.Text = "SLEEPVD"
-    title.Parent = head
-    local tg = Instance.new("UIGradient")
-    tg.Color = ColorSequence.new(ACCENT2, ACCENT)
-    tg.Parent = title
+    local brand = Instance.new("TextLabel")
+    brand.Size = UDim2.new(1, -20, 0, 14)
+    brand.Position = UDim2.fromOffset(14, 14)
+    brand.BackgroundTransparency = 1
+    brand.Font = Enum.Font.GothamBold
+    brand.TextSize = 12
+    brand.TextColor3 = TXT
+    brand.TextXAlignment = Enum.TextXAlignment.Left
+    brand.Text = "SLEEPVD"
+    brand.Parent = side
 
-    local sub = Instance.new("TextLabel")
-    sub.Size = UDim2.new(1, -80, 0, 12)
-    sub.Position = UDim2.fromOffset(30, 23)
-    sub.BackgroundTransparency = 1
-    sub.Font = Enum.Font.GothamMedium
-    sub.TextSize = 9
-    sub.TextColor3 = ACCENT3
-    sub.TextXAlignment = Enum.TextXAlignment.Left
-    sub.Text = "cosmetics / dash / cam / fps / hp"
-    sub.Parent = head
+    local brandSub = Instance.new("TextLabel")
+    brandSub.Size = UDim2.new(1, -20, 0, 11)
+    brandSub.Position = UDim2.fromOffset(14, 28)
+    brandSub.BackgroundTransparency = 1
+    brandSub.Font = Enum.Font.Gotham
+    brandSub.TextSize = 9
+    brandSub.TextColor3 = SUB
+    brandSub.TextXAlignment = Enum.TextXAlignment.Left
+    brandSub.Text = "violence district"
+    brandSub.Parent = side
 
-    local close = Instance.new("TextButton")
-    close.Size = UDim2.fromOffset(22, 22)
-    close.Position = UDim2.new(1, -30, 0, 9)
-    close.BackgroundColor3 = ROW
-    close.BorderSizePixel = 0
-    close.AutoButtonColor = false
-    close.Font = Enum.Font.GothamBold
-    close.TextSize = 13
-    close.TextColor3 = SUB
-    close.Text = "x"
-    close.Parent = head
-    Instance.new("UICorner", close).CornerRadius = UDim.new(0, 6)
-    close.MouseButton1Click:Connect(function() setOpen(false) end)
-    close.MouseEnter:Connect(function() tw(close, 0.14, { BackgroundColor3 = ACCENT, TextColor3 = BG }) end)
-    close.MouseLeave:Connect(function() tw(close, 0.14, { BackgroundColor3 = ROW, TextColor3 = SUB }) end)
+    local sep = Instance.new("Frame")
+    sep.Size = UDim2.new(1, -24, 0, 1)
+    sep.Position = UDim2.fromOffset(12, 46)
+    sep.BackgroundColor3 = LINE
+    sep.BorderSizePixel = 0
+    sep.Parent = side
 
-    local bar = Instance.new("Frame")
-    bar.Size = UDim2.new(1, -8, 0, 24)
-    bar.Position = UDim2.fromOffset(4, 42)
-    bar.BackgroundTransparency = 1
-    bar.Parent = shell
-    local bl = Instance.new("UIListLayout", bar)
-    bl.FillDirection = Enum.FillDirection.Horizontal
-    bl.Padding = UDim.new(0, 3)
-    bl.SortOrder = Enum.SortOrder.LayoutOrder
+    local nav = Instance.new("Frame")
+    nav.Size = UDim2.new(1, -16, 1, -62)
+    nav.Position = UDim2.fromOffset(8, 54)
+    nav.BackgroundTransparency = 1
+    nav.Parent = side
+    local nl = Instance.new("UIListLayout", nav)
+    nl.Padding = UDim.new(0, 2)
+    nl.SortOrder = Enum.SortOrder.LayoutOrder
 
     for i, t in ipairs(TABS) do
         local b = Instance.new("TextButton")
-        b.Size = UDim2.fromOffset(66, 22)
+        b.Size = UDim2.new(1, 0, 0, 26)
         b.LayoutOrder = i
-        b.BackgroundColor3 = ROW
+        b.BackgroundColor3 = SIDE
         b.BorderSizePixel = 0
         b.AutoButtonColor = false
-        b.Font = Enum.Font.GothamBold
-        b.TextSize = 9
+        b.Font = Enum.Font.GothamMedium
+        b.TextSize = 11
         b.TextColor3 = SUB
-        b.Text = t.label
-        b.Parent = bar
-        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+        b.TextXAlignment = Enum.TextXAlignment.Left
+        b.Text = "  " .. t.label
+        b.Parent = nav
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 4)
         S.tabBtns[t.id] = b
         b.MouseButton1Click:Connect(function() setTab(t.id) end)
         b.MouseEnter:Connect(function()
-            if S.activeTab ~= t.id then tw(b, 0.14, { TextColor3 = ACCENT2, BackgroundColor3 = OFF }) end
+            if S.activeTab ~= t.id then tw(b, 0.12, { BackgroundColor3 = CARD, TextColor3 = TXT }) end
         end)
         b.MouseLeave:Connect(function()
-            if S.activeTab ~= t.id then tw(b, 0.14, { TextColor3 = SUB, BackgroundColor3 = ROW }) end
+            if S.activeTab ~= t.id then tw(b, 0.12, { BackgroundColor3 = SIDE, TextColor3 = SUB }) end
         end)
+    end
 
+    -- контент
+    local content = Instance.new("Frame")
+    content.Size = UDim2.new(1, -132, 1, 0)
+    content.Position = UDim2.fromOffset(132, 0)
+    content.BackgroundTransparency = 1
+    content.Parent = shell
+
+    local header = Instance.new("Frame")
+    header.Size = UDim2.new(1, 0, 0, 34)
+    header.BackgroundTransparency = 1
+    header.Parent = content
+
+    S.pageTitle = Instance.new("TextLabel")
+    S.pageTitle.Size = UDim2.new(1, -80, 1, 0)
+    S.pageTitle.Position = UDim2.fromOffset(16, 0)
+    S.pageTitle.BackgroundTransparency = 1
+    S.pageTitle.Font = Enum.Font.GothamBold
+    S.pageTitle.TextSize = 10
+    S.pageTitle.TextColor3 = SUB
+    S.pageTitle.TextXAlignment = Enum.TextXAlignment.Left
+    S.pageTitle.Text = "ВНЕШКА"
+    S.pageTitle.Parent = header
+
+    local hline = Instance.new("Frame")
+    hline.Size = UDim2.new(1, -24, 0, 1)
+    hline.Position = UDim2.new(0, 12, 1, -1)
+    hline.BackgroundColor3 = LINE
+    hline.BorderSizePixel = 0
+    hline.Parent = header
+
+    local close = Instance.new("TextButton")
+    close.Size = UDim2.fromOffset(20, 20)
+    close.Position = UDim2.new(1, -30, 0, 7)
+    close.BackgroundColor3 = CARD
+    close.BorderSizePixel = 0
+    close.AutoButtonColor = false
+    close.Font = Enum.Font.GothamBold
+    close.TextSize = 12
+    close.TextColor3 = SUB
+    close.Text = "x"
+    close.Parent = header
+    Instance.new("UICorner", close).CornerRadius = UDim.new(0, 4)
+    close.MouseButton1Click:Connect(function() setOpen(false) end)
+    close.MouseEnter:Connect(function() tw(close, 0.12, { BackgroundColor3 = CARD2, TextColor3 = TXT }) end)
+    close.MouseLeave:Connect(function() tw(close, 0.12, { BackgroundColor3 = CARD, TextColor3 = SUB }) end)
+
+    for _, t in ipairs(TABS) do
         local p = Instance.new("ScrollingFrame")
-        p.Size = UDim2.new(1, -8, 1, -90)
-        p.Position = UDim2.fromOffset(4, 70)
+        p.Size = UDim2.new(1, -8, 1, -62)
+        p.Position = UDim2.fromOffset(8, 36)
         p.BackgroundTransparency = 1
         p.BorderSizePixel = 0
         p.ScrollBarThickness = 2
-        p.ScrollBarImageColor3 = ACCENT
+        p.ScrollBarImageColor3 = LINE
         p.ScrollingDirection = Enum.ScrollingDirection.Y
         p.CanvasSize = UDim2.new()
         p.AutomaticCanvasSize = Enum.AutomaticSize.Y
         p.Visible = false
-        p.Parent = shell
+        p.Parent = content
         local lay = Instance.new("UIListLayout", p)
-        lay.Padding = UDim.new(0, 5)
+        lay.Padding = UDim.new(0, 4)
         S.pages[t.id] = p
     end
 
     local foot = Instance.new("Frame")
-    foot.Size = UDim2.new(1, -8, 0, 14)
-    foot.Position = UDim2.new(0, 4, 1, -18)
+    foot.Size = UDim2.new(1, -16, 0, 18)
+    foot.Position = UDim2.new(0, 8, 1, -22)
     foot.BackgroundTransparency = 1
-    foot.Parent = shell
+    foot.Parent = content
 
     S.statusLabel = Instance.new("TextLabel")
-    S.statusLabel.Size = UDim2.new(1, -108, 1, 0)
-    S.statusLabel.Position = UDim2.fromOffset(6, 0)
+    S.statusLabel.Size = UDim2.new(1, -10, 1, 0)
+    S.statusLabel.Position = UDim2.fromOffset(8, 0)
     S.statusLabel.BackgroundTransparency = 1
-    S.statusLabel.Font = Enum.Font.GothamBold
+    S.statusLabel.Font = Enum.Font.GothamMedium
     S.statusLabel.TextSize = 9
-    S.statusLabel.TextColor3 = ACCENT
+    S.statusLabel.TextColor3 = SUB
     S.statusLabel.TextXAlignment = Enum.TextXAlignment.Left
     S.statusLabel.TextTransparency = 1
     S.statusLabel.Parent = foot
 
-    local hint = Instance.new("TextLabel")
-    hint.Size = UDim2.fromOffset(96, 14)
-    hint.Position = UDim2.new(1, -102, 0, 0)
-    hint.BackgroundTransparency = 1
-    hint.Font = Enum.Font.GothamBold
-    hint.TextSize = 9
-    hint.TextColor3 = ACCENT3
-    hint.TextXAlignment = Enum.TextXAlignment.Right
-    hint.Text = "Z меню · X камера · H хил"
-    hint.Parent = foot
-
     -- ВНЕШКА
     S.panel = S.pages.look
-    section("ВНЕШКА")
+    section("внешка")
     S.setHeadless = row("Headless", CONFIG.headless, function(v)
         CONFIG.headless = v
         if v and not CONFIG.force and S.setForce then S.setForce(true) end
@@ -1625,55 +1677,100 @@ local function build()
         status(v and "фиксация: жёсткая" or "фиксация: мягкая")
     end, 26)
 
+    section("свечение")
+    S.setGlow = row("Свечение персонажа", CONFIG.glow, function(v)
+        CONFIG.glow = v
+        refreshGlow()
+        status(v and "свечение вкл" or "свечение выкл")
+    end)
+
+    local swWrap = Instance.new("Frame")
+    swWrap.Size = UDim2.new(1, -16, 0, 52)
+    swWrap.BackgroundTransparency = 1
+    swWrap.Parent = S.panel
+    local swGrid = Instance.new("UIGridLayout", swWrap)
+    swGrid.CellSize = UDim2.new(0, 26, 0, 22)
+    swGrid.CellPadding = UDim2.fromOffset(4, 4)
+    swGrid.FillDirectionMaxCells = 8
+
+    local SWATCH = {
+        { "сталь", Color3.fromRGB(150, 180, 205) },
+        { "лёд",   Color3.fromRGB(140, 215, 235) },
+        { "изумруд", Color3.fromRGB(110, 210, 150) },
+        { "золото", Color3.fromRGB(235, 200, 110) },
+        { "янтарь", Color3.fromRGB(240, 150, 80) },
+        { "кровь",  Color3.fromRGB(220, 80, 85) },
+        { "аметист", Color3.fromRGB(185, 130, 235) },
+        { "белый",  Color3.fromRGB(240, 244, 250) },
+    }
+    for _, sc in ipairs(SWATCH) do
+        local b = Instance.new("TextButton")
+        b.BackgroundColor3 = sc[2]
+        b.BorderSizePixel = 0
+        b.AutoButtonColor = false
+        b.Text = ""
+        b.Parent = swWrap
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 4)
+        local bs = Instance.new("UIStroke", b)
+        bs.Color = LINE
+        bs.Thickness = 1
+        b.MouseButton1Click:Connect(function()
+            S.glowColor = sc[2]
+            CONFIG.glow = true
+            if S.setGlow then S.setGlow(true) else refreshGlow() end
+            refreshGlow()
+            status("цвет свечения: " .. sc[1])
+        end)
+        b.MouseEnter:Connect(function() bs.Color = ACC2 end)
+        b.MouseLeave:Connect(function() bs.Color = LINE end)
+    end
+
+    slider("Яркость свечения", 0.5, 8, S.glowBright, function(v) S.glowBright = v refreshGlow() end, 0.5)
+    slider("Радиус света", 2, 30, S.glowRange, function(v) S.glowRange = v refreshGlow() end, 1)
+
     -- НЕБО
     S.panel = S.pages.sky
-    section("НЕБО")
+    section("небо")
     local skyGrid = Instance.new("Frame")
-    skyGrid.Size = UDim2.new(1, -8, 0, 120)
+    skyGrid.Size = UDim2.new(1, -16, 0, 100)
     skyGrid.BackgroundTransparency = 1
     skyGrid.Parent = S.panel
     local sgl = Instance.new("UIGridLayout", skyGrid)
-    sgl.CellSize = UDim2.new(0.5, -4, 0, 26)
+    sgl.CellSize = UDim2.new(0.5, -3, 0, 24)
     sgl.CellPadding = UDim2.fromOffset(4, 4)
     for _, pr in ipairs({
         { "off", "Выкл" }, { "night", "Ночь" }, { "space", "Космос" },
         { "sunset", "Закат" }, { "void", "Пустота" }, { "inferno", "Инферно" }, { "ice", "Лёд" },
     }) do
         local b = Instance.new("TextButton")
-        b.BackgroundColor3 = ROW
+        b.BackgroundColor3 = CARD
         b.BorderSizePixel = 0
         b.AutoButtonColor = false
-        b.Font = Enum.Font.GothamBold
+        b.Font = Enum.Font.GothamMedium
         b.TextSize = 10
-        b.TextColor3 = TEXT
+        b.TextColor3 = TXT
         b.Text = pr[2]
         b.Parent = skyGrid
-        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 4)
         b.MouseButton1Click:Connect(function()
             applySky(pr[1])
             status("небо: " .. pr[2])
         end)
-        b.MouseEnter:Connect(function() tw(b, 0.14, { BackgroundColor3 = OFF, TextColor3 = ACCENT2 }) end)
-        b.MouseLeave:Connect(function() tw(b, 0.14, { BackgroundColor3 = ROW, TextColor3 = TEXT }) end)
+        b.MouseEnter:Connect(function() tw(b, 0.12, { BackgroundColor3 = CARD2, TextColor3 = ACC2 }) end)
+        b.MouseLeave:Connect(function() tw(b, 0.12, { BackgroundColor3 = CARD, TextColor3 = TXT }) end)
     end
 
     -- ДВИЖЕНИЕ
     S.panel = S.pages.move
-    section("РЫВОК ВПЕРЁД")
+    section("рывок")
     S.setDash = row("Дэш", S.dashOn, function(v)
         S.dashOn = v
         if not v then endDash() end
         bindDash()
         status(v and "дэш вкл" or "дэш выкл")
     end)
-    slider("Дистанция", 4, 30, S.dashDist, function(v) S.dashDist = v end, 1)
-    slider("Пик скорости", 20, 70, S.dashPeak, function(v) S.dashPeak = v end, 1)
-    slider("Плавность", 0.5, 2, S.dashSmooth, function(v) S.dashSmooth = v end, 0.05, function(v) return string.format("%.2f", v) end)
-    slider("Перезарядка", 0.2, 2, S.dashCool, function(v) S.dashCool = v end, 0.05, function(v) return string.format("%.2f", v) end)
-    S.setDashSafe = row("Мягкий режим", S.dashSafe, function(v)
-        S.dashSafe = v
-        status(v and "мягкий режим вкл" or "мягкий режим выкл")
-    end, 26)
+    slider("Дистанция", 4, 24, DASH.dist, function(v) DASH.dist = v end, 1)
+    slider("Перезарядка", 0.2, 2, DASH.cool, function(v) DASH.cool = v end, 0.05, function(v) return string.format("%.2f", v) end)
     local keyBtn = button("Клавиша дэша: " .. S.dashKey.Name, function()
         keyBtn.Text = "нажми клавишу..."
         captureKey(function(k)
@@ -1684,7 +1781,7 @@ local function build()
         end)
     end)
 
-    section("ЛЕЧЕНИЕ")
+    section("лечение")
     S.setHeal = row("Адреналин (лечение)", S.healOn, function(v)
         S.healOn = v
         bindHeal()
@@ -1701,14 +1798,14 @@ local function build()
     end)
     button("Лечиться сейчас", function() healAction() end, true)
 
-    section("ДИАГНОСТИКА")
+    section("диагностика")
     button("Проверка дэша", function() diagnose() end, true)
 
     -- КАМЕРА
     S.panel = S.pages.cam
-    section("КАМЕРА")
+    section("камера")
     slider("FOV", 40, 120, S.fovTarget, function(v) S.fovTarget = v applyFov() end, 1)
-    section("ТРЕТЬЕ ЛИЦО")
+    section("третье лицо")
     S.setThird = row("Третье лицо (X)", S.third, function(v)
         applyThird(v)
         status(v and "камера: третье лицо" or "камера: обычная")
@@ -1716,7 +1813,7 @@ local function build()
 
     -- FPS
     S.panel = S.pages.fps
-    section("FPS BOOST")
+    section("fps boost")
     S.setBoost = row("Boost (ультра)", S.boost, function(v)
         S.boost = v
         if v then S.shadowsOff, S.fxOff, S.partsOff, S.lightsOff = true, true, true, true end
@@ -1735,7 +1832,7 @@ local function build()
 
     -- ПРОЧЕЕ
     S.panel = S.pages.misc
-    section("ЗДОРОВЬЕ")
+    section("здоровье")
     S.setProtect = row("Иммунитет к урону", S.protect, function(v)
         S.protect = v
         if v then scanHazards() else clearHazards() end
@@ -1748,14 +1845,15 @@ local function build()
     end)
     button("Просканировать опасные части", function() scanHazards() status("скан выполнен") end)
 
-    section("СБРОС")
+    section("сброс")
     button("Убрать всё", function()
-        CONFIG.headless, CONFIG.korblox, CONFIG.force = false, false, false
+        CONFIG.headless, CONFIG.korblox, CONFIG.force, CONFIG.glow = false, false, false, false
         S.dashOn, S.protect, S.holdHp, S.healOn = false, false, false, false
         if S.setHeadless then S.setHeadless(false) end
         if S.setKor then S.setKor(false) end
         if S.setForce then S.setForce(false) end
         if S.setDash then S.setDash(false) end
+        if S.setGlow then S.setGlow(false) end
         if S.setHeal then S.setHeal(false) end
         if S.setProtect then S.setProtect(false) end
         if S.setHoldHp then S.setHoldHp(false) end
@@ -1768,21 +1866,26 @@ local function build()
         for i = 1, #list do
             pcall(applyHeadless, list[i], false)
             pcall(clearKor, list[i])
+            pcall(applyGlow, list[i], false)
         end
         pcall(applySky, "off")
         S.fovTarget = 70
+        DASH.mul = 1.9
         pcall(applyFov)
-        status("всё выключено", OKC)
+        status("всё выключено", OK)
     end, true)
 
     setTab("look")
 
     local drag, ds, sp
-    head.InputBegan:Connect(function(i)
+    local function startDrag(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
             drag, ds, sp = true, i.Position, shell.Position
         end
-    end)
+    end
+    brand.InputBegan:Connect(startDrag)
+    brandSub.InputBegan:Connect(startDrag)
+    header.InputBegan:Connect(startDrag)
     track(UIS.InputChanged:Connect(function(i)
         if drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
             local d = i.Position - ds
