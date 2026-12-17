@@ -1,7 +1,7 @@
 -- ============================================================
 --  SLEEPVD
 --  Z — меню | X — третье лицо | Q — дэш
---  DASH_SPEED ниже — внутренняя скорость рывка, трогать не обязательно
+--  DASH_SPEED ниже — пик скорости рывка
 -- ============================================================
 
 print("[SVD] старт")
@@ -86,7 +86,7 @@ local TEXT    = Color3.fromRGB(230, 240, 252)
 local SUB     = Color3.fromRGB(118, 138, 164)
 local OKC     = Color3.fromRGB(105, 220, 175)
 
-local DASH_SPEED = 60
+local DASH_SPEED = 45
 
 local CONFIG = { headless = false, korblox = false, force = false }
 
@@ -422,6 +422,12 @@ local function speedHum()
     return hum, root
 end
 
+local function playerMoving()
+    return UIS:IsKeyDown(Enum.KeyCode.W) or UIS:IsKeyDown(Enum.KeyCode.A)
+        or UIS:IsKeyDown(Enum.KeyCode.S) or UIS:IsKeyDown(Enum.KeyCode.D)
+        or UIS:IsKeyDown(Enum.KeyCode.ButtonL2) or UIS:IsKeyDown(Enum.KeyCode.ButtonR2)
+end
+
 local function dashDir()
     local char = LP.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -451,14 +457,17 @@ local function restoreDash(hum)
     pcall(function()
         hum.WalkSpeed = S.dashSavedWS or 16
         hum.AutoRotate = S.dashSavedAuto ~= false
-        hum:Move(Vector3.zero, false)
     end)
 end
 
 local function endDash()
     S.dashActive = false
     local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+    if not hum then return end
     restoreDash(hum)
+    if not playerMoving() then
+        pcall(function() hum:Move(Vector3.zero, false) end)
+    end
 end
 
 local function doDash()
@@ -475,13 +484,14 @@ local function doDash()
     S.dashSavedAuto = hum.AutoRotate
     S.dashDir = dir
     S.dashT = 0
-    S.dashDur = math.clamp(dist / DASH_SPEED, 0.12, 0.45)
+    S.dashDur = math.clamp(dist / DASH_SPEED, 0.14, 0.6)
     S.dashActive = true
     S.dashCd = os.clock() + S.dashCool
 
     pcall(function()
         hum.AutoRotate = true
         hum:ChangeState(Enum.HumanoidStateType.Running)
+        hum:Move(dir, false)
     end)
 end
 
@@ -491,13 +501,25 @@ local function dashStep(dt)
     if not hum or not root then endDash() return end
 
     S.dashT = S.dashT + dt
-    if S.dashT >= S.dashDur then
-        endDash()
-        return
+    if S.dashT >= S.dashDur then endDash() return end
+
+    local base = S.dashSavedWS or 16
+    if base < 1 then base = 16 end
+    local peak = math.max(DASH_SPEED, base + 12)
+    local prog = S.dashT / S.dashDur
+
+    local target
+    if prog < 0.18 then
+        target = base + (peak - base) * (prog / 0.18)
+    elseif prog > 0.7 then
+        target = peak - (peak - base) * ((prog - 0.7) / 0.3)
+    else
+        target = peak
     end
+    if target < base then target = base end
 
     pcall(function()
-        hum.WalkSpeed = DASH_SPEED
+        hum.WalkSpeed = target
         hum:Move(S.dashDir, false)
     end)
 end
