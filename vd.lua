@@ -1,4 +1,8 @@
--- v2
+-- ============================================================
+--  SLEEPVD
+--  Z — меню | X — третье лицо | Q — дэш
+--  DASH_SPEED ниже — внутренняя скорость рывка, трогать не обязательно
+-- ============================================================
 
 print("[SVD] старт")
 
@@ -82,6 +86,8 @@ local TEXT    = Color3.fromRGB(230, 240, 252)
 local SUB     = Color3.fromRGB(118, 138, 164)
 local OKC     = Color3.fromRGB(105, 220, 175)
 
+local DASH_SPEED = 60
+
 local CONFIG = { headless = false, korblox = false, force = false }
 
 local S = {
@@ -91,10 +97,9 @@ local S = {
     savedMesh = setmetatable({}, { __mode = "k" }), watched = setmetatable({}, { __mode = "k" }),
     enfAcc = 0, bound = false,
 
-    dashOn = false, dashKey = Enum.KeyCode.Q, dashDist = 10, dashSpeed = 55, dashSteps = 1,
-    dashCool = 0.8, dashCd = 0, dashGround = true,
-    dashActive = false, dashT = 0, dashDir = nil, dashQueue = {}, dashSeg = nil,
-    dashWait = 0, dashPause = 0.05, dashCapturing = false,
+    dashOn = false, dashKey = Enum.KeyCode.Q, dashDist = 10, dashCool = 0.8,
+    dashCd = 0, dashActive = false, dashT = 0, dashDur = 0.2, dashDir = nil,
+    dashSavedWS = 16, dashSavedAuto = true, dashCapturing = false, diagRunning = false,
 
     fovTarget = 70, fovWriting = false,
     third = false, camMode = nil, camMin = nil, camMax = nil,
@@ -407,7 +412,7 @@ local function cleanupParts(list)
     end
 end
 
--- ================= дэш =================
+-- ================= дэш через Humanoid =================
 local function speedHum()
     local char = LP.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -441,17 +446,19 @@ local function dashClamp(root, dir, dist)
     return dist
 end
 
-local function endDash(root, hum)
-    S.dashActive = false
-    S.dashSeg = nil
-    table.clear(S.dashQueue)
-    if not root then return end
-    local v = root.AssemblyLinearVelocity
-    local keep = 16
-    if hum then keep = math.max(hum.WalkSpeed, 16) end
+local function restoreDash(hum)
+    if not hum or not hum.Parent then return end
     pcall(function()
-        root.AssemblyLinearVelocity = Vector3.new((S.dashDir or Vector3.zero).X * keep, v.Y, (S.dashDir or Vector3.zero).Z * keep)
+        hum.WalkSpeed = S.dashSavedWS or 16
+        hum.AutoRotate = S.dashSavedAuto ~= false
+        hum:Move(Vector3.zero, false)
     end)
+end
+
+local function endDash()
+    S.dashActive = false
+    local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+    restoreDash(hum)
 end
 
 local function doDash()
@@ -459,58 +466,39 @@ local function doDash()
     if os.clock() < S.dashCd then return end
     local hum, root = speedHum()
     if not hum or not root then return end
-    if S.dashGround and hum.FloorMaterial == Enum.Material.Air then return end
     local dir = dashDir()
     if not dir then return end
     local dist = dashClamp(root, dir, S.dashDist)
     if dist < 1 then return end
 
-    local spd = math.clamp(S.dashSpeed, 20, 200)
-    local n = math.clamp(math.floor(S.dashSteps), 1, 6)
-    local segLen = dist / n
-    local segDur = math.max(segLen / spd, 0.05)
-
+    S.dashSavedWS = hum.WalkSpeed
+    S.dashSavedAuto = hum.AutoRotate
     S.dashDir = dir
-    table.clear(S.dashQueue)
-    for i = 1, n do S.dashQueue[i] = { len = segLen, dur = segDur } end
-    S.dashSeg = nil
-    S.dashWait = 0
+    S.dashT = 0
+    S.dashDur = math.clamp(dist / DASH_SPEED, 0.12, 0.45)
     S.dashActive = true
     S.dashCd = os.clock() + S.dashCool
 
-    pcall(function() hum:ChangeState(Enum.HumanoidStateType.Running) end)
+    pcall(function()
+        hum.AutoRotate = true
+        hum:ChangeState(Enum.HumanoidStateType.Running)
+    end)
 end
 
 local function dashStep(dt)
     if not S.dashActive then return end
     local hum, root = speedHum()
-    if not hum or not root then endDash(nil, nil) return end
-
-    if S.dashWait > 0 then
-        S.dashWait = S.dashWait - dt
-        if S.dashWait > 0 then return end
-    end
-
-    if not S.dashSeg then
-        S.dashSeg = table.remove(S.dashQueue, 1)
-        S.dashT = 0
-        if not S.dashSeg then endDash(root, hum) return end
-    end
+    if not hum or not root then endDash() return end
 
     S.dashT = S.dashT + dt
-    if S.dashT >= S.dashSeg.dur then
-        S.dashSeg = nil
-        S.dashWait = S.dashPause
-        local v = root.AssemblyLinearVelocity
-        pcall(function() root.AssemblyLinearVelocity = Vector3.new(0, v.Y, 0) end)
+    if S.dashT >= S.dashDur then
+        endDash()
         return
     end
 
-    local k = 1 - (S.dashT / S.dashSeg.dur)
-    local sp = (S.dashSeg.len / S.dashSeg.dur) * (0.4 + 0.6 * k)
-    local v = root.AssemblyLinearVelocity
     pcall(function()
-        root.AssemblyLinearVelocity = Vector3.new(S.dashDir.X * sp, v.Y, S.dashDir.Z * sp)
+        hum.WalkSpeed = DASH_SPEED
+        hum:Move(S.dashDir, false)
     end)
 end
 
@@ -548,6 +536,67 @@ local function captureKey(cb)
         if input.KeyCode ~= Enum.KeyCode.Escape then cb(input.KeyCode) end
     end)
     task.delay(6, function() if S.dashCapturing then stop() end end)
+end
+
+-- ================= проверка возврата =================
+local function diagnose()
+    if S.diagRunning then status("проверка уже идёт") return end
+    local hum, root = speedHum()
+    if not hum or not root then status("нет персонажа") return end
+    S.diagRunning = true
+    status("идёт проверка, стой на месте")
+
+    task.spawn(function()
+        print("[SVD] ===== ПРОВЕРКА ДЭША =====")
+
+        local ws0 = hum.WalkSpeed
+        hum.WalkSpeed = ws0 + 25
+        task.wait(0.4)
+        local stick = math.abs(hum.WalkSpeed - (ws0 + 25)) < 0.6
+        hum.WalkSpeed = ws0
+        print("[SVD] 1) WalkSpeed держится:", stick and "ДА" or "НЕТ — карта переписывает скорость")
+
+        local p0 = root.Position
+        root.CFrame = root.CFrame + Vector3.new(0, 0, -10)
+        task.wait(0.7)
+        local back = (root.Position - p0).Magnitude
+        print("[SVD] 2) сдвиг на 10 studs, откат за 0.7с:", string.format("%.1f studs", back))
+
+        local names = {}
+        local function scan(container)
+            for _, d in ipairs(container:GetDescendants()) do
+                if d:IsA("Script") or d:IsA("LocalScript") then
+                    local n = d.Name:lower()
+                    if n:find("anticheat") or n:find("anti") or n:find("exploit") or n:find("guard")
+                        or n:find("protect") or n:find("movement") or n:find("controller") or n:find("character") then
+                        table.insert(names, d:GetFullName())
+                        if #names > 20 then return end
+                    end
+                end
+            end
+        end
+        pcall(scan, game:GetService("ServerScriptService"))
+        pcall(scan, game:GetService("ReplicatedStorage"))
+        pcall(scan, WS)
+        print("[SVD] 3) скриптов контроля движения найдено:", #names)
+        for i = 1, math.min(#names, 8) do print("      ", names[i]) end
+
+        local verdict
+        if not stick and back > 4 then
+            verdict = "жёсткий контроль: скорость и позиция под сервером. Дистанция 5-6, кд 1.5"
+        elseif not stick then
+            verdict = "карта переписывает WalkSpeed. Дистанция 6-7, кд 1.2"
+        elseif back > 4 then
+            verdict = "сервер возвращает позицию. Дистанция 6-8, кд 1.0"
+        elseif back > 1.5 then
+            verdict = "умеренный возврат. Дистанция 8-10 работает"
+        else
+            verdict = "возврат слабый. Дистанцию можно 12-16"
+        end
+        print("[SVD] ВЕРДИКТ:", verdict)
+        status(verdict, OKC)
+        S.diagRunning = false
+    end)
 end
 
 -- ================= камера =================
@@ -950,6 +999,7 @@ local function watchChar(char)
     S.watched[char] = true
     S.cmTries[char] = nil
     S.charMode[char] = nil
+    S.dashActive = false
     enforce()
     for _, d in ipairs({ 0.2, 0.5, 0.9, 1.5, 2.5 }) do task.delay(d, enforce) end
 
@@ -978,7 +1028,10 @@ local function watchChar(char)
                 S.hpGuard = false
             end
         end))
-        track(hum.Died:Connect(function() for _, d in ipairs({ 0.3, 0.8 }) do task.delay(d, enforce) end end))
+        track(hum.Died:Connect(function()
+            S.dashActive = false
+            for _, d in ipairs({ 0.3, 0.8 }) do task.delay(d, enforce) end
+        end))
     end
 end
 
@@ -1447,15 +1500,12 @@ local function build()
     section("РЫВОК ВПЕРЁД")
     S.setDash = row("Дэш", S.dashOn, function(v)
         S.dashOn = v
-        if not v then endDash(nil, nil) end
+        if not v then endDash() end
         bindDash()
         status(v and "дэш вкл" or "дэш выкл")
     end)
-    slider("Скорость", 30, 120, S.dashSpeed, function(v) S.dashSpeed = v end, 5, function(v) return tostring(v) end)
-    slider("Дистанция", 5, 30, S.dashDist, function(v) S.dashDist = v end, 1)
-    slider("Шагов", 1, 4, S.dashSteps, function(v) S.dashSteps = v end, 1)
+    slider("Дистанция", 4, 30, S.dashDist, function(v) S.dashDist = v end, 1)
     slider("Перезарядка", 0.2, 2, S.dashCool, function(v) S.dashCool = v end, 0.05, function(v) return string.format("%.2f", v) end)
-    row("Только на земле", S.dashGround, function(v) S.dashGround = v end, 26)
     local keyBtn = button("Клавиша: " .. S.dashKey.Name, function()
         keyBtn.Text = "нажми клавишу..."
         captureKey(function(k)
@@ -1465,6 +1515,8 @@ local function build()
             status("дэш на " .. k.Name)
         end)
     end)
+    section("ДИАГНОСТИКА")
+    button("Проверка дэша", function() diagnose() end, true)
 
     -- КАМЕРА
     S.panel = S.pages.cam
