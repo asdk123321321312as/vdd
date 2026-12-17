@@ -114,6 +114,7 @@ local S = {
     dashSavedAuto = true, dashCapturing = false, diagRunning = false,
 
     healOn = false, healKey = Enum.KeyCode.H, healCd = 0, hpHoldUntil = 0,
+    healGuardUntil = 0, healGuardTarget = 0, healInjured = 50,
     menuKey = Enum.KeyCode.Z, camKey = Enum.KeyCode.X,
 
     espColor = Color3.fromRGB(150, 180, 205), espFill = 0.55, npcColor = Color3.fromRGB(235, 85, 85),
@@ -205,6 +206,10 @@ local function nameIsKiller(name)
     return false
 end
 
+local function isPlayerChar(m)
+    return Players:GetPlayerFromCharacter(m) ~= nil
+end
+
 local function npcTargets()
     if S.npcCache and os.clock() - S.npcAt < 0.6 then return S.npcCache end
     local out, seen = {}, {}
@@ -227,7 +232,8 @@ local function npcTargets()
                         n = n + 1
                     end
                 elseif isModel then
-                    if nameIsKiller(c.Name) or c:FindFirstChildOfClass("Humanoid") then
+                    local plrOwned = isPlayerChar(c)
+                    if not plrOwned and (nameIsKiller(c.Name) or c:FindFirstChildOfClass("Humanoid")) then
                         seen[c] = true
                         table.insert(out, c)
                         n = n + 1
@@ -341,7 +347,14 @@ local function applyEsp(obj, on, color)
     hl.OutlineTransparency = 0
 end
 
+local function clearEsp()
+    for _, d in ipairs(WS:GetDescendants()) do
+        if d:IsA("Highlight") and d.Name == "SVDESP" then pcall(function() d:Destroy() end) end
+    end
+end
+
 local function refreshEsp()
+    clearEsp()
     if CONFIG.esp then
         for _, p in ipairs(Players:GetPlayers()) do
             local c = p.Character
@@ -349,13 +362,8 @@ local function refreshEsp()
         end
     end
     if CONFIG.espNpc then
+        S.npcCache = nil
         for _, m in ipairs(npcTargets()) do pcall(applyEsp, m, true, S.npcColor) end
-    end
-end
-
-local function clearEsp()
-    for _, d in ipairs(WS:GetDescendants()) do
-        if d:IsA("Highlight") and d.Name == "SVDESP" then pcall(function() d:Destroy() end) end
     end
 end
 
@@ -1228,6 +1236,20 @@ local function flagIsDown(name)
     return false
 end
 
+local function clearDownFlags(char)
+    if not char then return end
+    for _, a in ipairs(char:GetAttributes()) do
+        if type(a) == "string" and flagIsDown(a) and char:GetAttribute(a) == true then
+            pcall(function() char:SetAttribute(a, false) end)
+        end
+    end
+    for _, c in ipairs(char:GetChildren()) do
+        if c:IsA("BoolValue") and c.Value and flagIsDown(c.Name) then
+            pcall(function() c.Value = false end)
+        end
+    end
+end
+
 local function downedNow(char, hum)
     if not hum then return false end
     if hum.PlatformStand then return true end
@@ -1249,13 +1271,9 @@ local function downedNow(char, hum)
 end
 
 local function tryGetUp(char, hum, root)
-    for _, inst in ipairs({ char, hum }) do
-        for _, a in ipairs(inst:GetAttributes()) do
-            if type(a) == "string" and flagIsDown(a) then pcall(function() inst:SetAttribute(a, false) end) end
-        end
-        for _, c in ipairs(inst:GetChildren()) do
-            if c:IsA("BoolValue") and flagIsDown(c.Name) then pcall(function() c.Value = false end) end
-        end
+    clearDownFlags(char)
+    for _, a in ipairs(hum:GetAttributes()) do
+        if type(a) == "string" and flagIsDown(a) then pcall(function() hum:SetAttribute(a, false) end) end
     end
     pcall(function() hum.PlatformStand = false end)
     if root then pcall(function() root.Anchored = false end) end
@@ -1288,6 +1306,23 @@ local function rampHealth(hum, target)
     end)
 end
 
+-- удержание результата, пока сервер не отстанет
+local function guardHealth(hum, target, dur)
+    S.healGuardUntil = os.clock() + dur
+    S.healGuardTarget = target
+    task.spawn(function()
+        while os.clock() < S.healGuardUntil do
+            if not hum.Parent then return end
+            if hum.Health > 0 and hum.Health < target - 0.5 then
+                pcall(function() hum.Health = math.min(target, hum.MaxHealth) end)
+            end
+            clearDownFlags(hum.Parent)
+            pcall(function() hum.PlatformStand = false end)
+            task.wait(0.08)
+        end
+    end)
+end
+
 local function healAction()
     if os.clock() < (S.healCd or 0) then return end
     local char = LP.Character
@@ -1300,10 +1335,13 @@ local function healAction()
 
     if downedNow(char, hum) then
         tryGetUp(char, hum, hum.RootPart)
-        rampHealth(hum, math.max(max * 0.5, 1))
+        local target = math.max(max * (S.healInjured / 100), 1)
+        rampHealth(hum, target)
+        guardHealth(hum, target, 2.5)
         status("поднялся: ранен", ACC2)
     elseif hum.Health < max - 0.5 then
         rampHealth(hum, max)
+        guardHealth(hum, max, 2)
         status("вылечен полностью", OK)
     else
         status("здоровье уже полное")
@@ -1313,7 +1351,11 @@ end
 task.spawn(function()
     while true do
         task.wait(0.4)
-        if S.holdHp and os.clock() >= (S.hpHoldUntil or 0) then pcall(heal) end
+        if S.holdHp
+            and os.clock() >= (S.hpHoldUntil or 0)
+            and os.clock() >= (S.healGuardUntil or 0) then
+            pcall(heal)
+        end
     end
 end)
 
@@ -1406,6 +1448,7 @@ local function watchChar(char)
         track(hum:GetPropertyChangedSignal("Health"):Connect(function()
             if not S.holdHp or S.hpGuard then return end
             if os.clock() < (S.hpHoldUntil or 0) then return end
+            if os.clock() < (S.healGuardUntil or 0) then return end
             if hum.Health < hum.MaxHealth then
                 S.hpGuard = true
                 pcall(function() hum.Health = hum.MaxHealth end)
@@ -1899,7 +1942,7 @@ local function build()
         local found = 0
         for _, d in ipairs(WS:GetDescendants()) do
             if found > 60 then break end
-            if d:IsA("Model") and d:FindFirstChildOfClass("Humanoid") and d ~= LP.Character then
+            if d:IsA("Model") and d:FindFirstChildOfClass("Humanoid") and not isPlayerChar(d) then
                 print("[SVD] кандидат:", d:GetFullName())
                 found = found + 1
             end
@@ -2059,6 +2102,7 @@ local function build()
         bindHeal()
         status(v and "лечение по бинду вкл" or "лечение по бинду выкл")
     end)
+    slider("HP при подъёме", 20, 100, S.healInjured, function(v) S.healInjured = v end, 5, function(v) return v .. "%" end)
     local healBtn = button("Клавиша лечения: " .. S.healKey.Name, function()
         healBtn.Text = "нажми клавишу..."
         captureKey(function(k)
