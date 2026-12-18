@@ -62,6 +62,7 @@ local TweenS   = ref(game:GetService("TweenService"))
 local Lighting = ref(game:GetService("Lighting"))
 local RunS     = ref(game:GetService("RunService"))
 local CAS      = ref(game:GetService("ContextActionService"))
+local VIM      = ref(game:GetService("VirtualInputManager"))
 local WS       = ref(workspace)
 local LP       = Players.LocalPlayer
 
@@ -81,12 +82,17 @@ local SUB   = Color3.fromRGB(122, 132, 144)
 local OK    = Color3.fromRGB(122, 172, 146)
 local WARN  = Color3.fromRGB(198, 162, 108)
 
-local CONFIG = { headless = false, korblox = false, force = false, esp = false, espNpc = false }
+local CONFIG = {
+    headless = false, korblox = false, force = false,
+    esp = false, espKiller = false, espGen = false, espExit = false,
+}
 
 local TP = { dist = 6, cool = 0.6 }
 
 local KILLER_WORDS = { "killer", "murder", "monster", "maniac", "hunter", "boss", "entity",
-                       "stalker", "slasher", "nemesis", "beast", "enemy", "zombie" }
+                       "stalker", "slasher", "nemesis", "beast" }
+local GEN_WORDS  = { "generator", "gen", "fuse", "repair", "machine", "genset", "power", "panel" }
+local EXIT_WORDS = { "exit", "gate", "escape", "hatch", "lever" }
 
 local status
 
@@ -104,8 +110,18 @@ local S = {
     healGuardUntil = 0, healGuardTarget = 0, healInjured = 50,
     menuKey = Enum.KeyCode.Z, camKey = Enum.KeyCode.X,
 
-    espColor = Color3.fromRGB(150, 180, 205), espFill = 0.55, npcColor = Color3.fromRGB(235, 85, 85),
-    npcCache = nil, npcAt = 0,
+    espColor = Color3.fromRGB(150, 180, 205), espFill = 0.55,
+    npcColor = Color3.fromRGB(235, 85, 85),
+    genColor = Color3.fromRGB(235, 205, 105), exitColor = Color3.fromRGB(110, 215, 150),
+    killerSet = setmetatable({}, { __mode = "k" }), killerAt = 0,
+    genCache = nil, genAt = 0, exitCache = nil, exitAt = 0,
+
+    speedOn = false, speedVal = 40, noclip = false,
+    repairOn = false, repairKey = Enum.KeyCode.E, repairRadius = 14,
+    parryOn = false, parryKey = Enum.KeyCode.F, parryRadius = 10,
+    carryOn = false, carryKey = Enum.KeyCode.E,
+    hookOn = false, hookKey = Enum.KeyCode.R,
+    auraOn = false, auraRadius = 12,
 
     fovTarget = 70, fovWriting = false,
     third = false, camMode = nil, camMin = nil, camMax = nil,
@@ -122,7 +138,9 @@ local S = {
     gui = nil, shell = nil, panel = nil, pages = {}, tabBtns = {}, activeTab = nil, pageTitle = nil,
     statusLabel = nil, statusToken = 0, open = false,
     setHeadless = nil, setKor = nil, setForce = nil, setTp = nil, setThird = nil,
-    setBoost = nil, setProtect = nil, setHoldHp = nil, setHeal = nil, setEsp = nil, setEspNpc = nil,
+    setBoost = nil, setProtect = nil, setHoldHp = nil, setHeal = nil,
+    setEsp = nil, setEspKiller = nil, setEspGen = nil, setEspExit = nil,
+    setSpeed = nil, setNoclip = nil, setRepair = nil, setParry = nil, setCarry = nil, setHook = nil, setAura = nil,
 }
 
 local HAZ = { "kill","damage","dmg","hurt","lava","spike","saw","trap","hazard","death","die",
@@ -131,10 +149,10 @@ local HAZ = { "kill","damage","dmg","hurt","lava","spike","saw","trap","hazard",
 local TABS = {
     { id = "look", label = "Внешка" },
     { id = "sky",  label = "Небо" },
-    { id = "move", label = "Движение" },
+    { id = "surv", label = "Выживший" },
+    { id = "kill", label = "Убийца" },
     { id = "cam",  label = "Камера" },
     { id = "fps",  label = "FPS" },
-    { id = "misc", label = "Прочее" },
 }
 
 if setthreadidentity then pcall(setthreadidentity, 7) end
@@ -147,6 +165,23 @@ local function stealthGui(g)
     if prot then pcall(prot, g) end
     if h then if pcall(function() g.Parent = h end) then return true end end
     return pcall(function() g.Parent = game:GetService("CoreGui") end)
+end
+
+-- ================= ввод =================
+local function press(key)
+    pcall(function()
+        VIM:SendKeyDown(key)
+        task.wait(0.03)
+        VIM:SendKeyUp(key)
+    end)
+end
+
+local function click()
+    pcall(function()
+        VIM:SendMouseButtonEvent(0, 0, 0, true, game, 0)
+        task.wait(0.03)
+        VIM:SendMouseButtonEvent(0, 0, 0, false, game, 0)
+    end)
 end
 
 -- ================= поиск целей =================
@@ -185,10 +220,10 @@ local function targets()
     return S.tmpList
 end
 
-local function nameIsKiller(name)
+local function nameHas(name, words)
     local n = name:lower()
-    for i = 1, #KILLER_WORDS do
-        if n:find(KILLER_WORDS[i], 1, true) then return true end
+    for i = 1, #words do
+        if n:find(words[i], 1, true) then return true end
     end
     return false
 end
@@ -197,46 +232,87 @@ local function isPlayerChar(m)
     return Players:GetPlayerFromCharacter(m) ~= nil
 end
 
-local function npcTargets()
-    if S.npcCache and os.clock() - S.npcAt < 0.6 then return S.npcCache end
-    local out, seen = {}, {}
+local function autoFindKillers()
+    if os.clock() - S.killerAt < 2 then return end
+    S.killerAt = os.clock()
     local n = 0
-    local queue, qi = { { WS, 0 } }, 1
+    for _, d in ipairs(WS:GetDescendants()) do
+        n = n + 1
+        if n > 5000 then break end
+        if d:IsA("Model") and d ~= LP.Character and not isPlayerChar(d) and nameHas(d.Name, KILLER_WORDS) then
+            S.killerSet[d] = true
+        end
+    end
+end
 
-    while qi <= #queue and n < 150 do
-        local item = queue[qi]
-        qi = qi + 1
-        local inst, depth = item[1], item[2]
-        for _, c in ipairs(inst:GetChildren()) do
-            if n >= 150 then break end
-            if c ~= LP.Character and c ~= S.partsFolder and not seen[c] then
-                local isModel = c:IsA("Model")
-                local isPart = c:IsA("BasePart")
-                if isPart then
-                    if nameIsKiller(c.Name) then
-                        seen[c] = true
-                        table.insert(out, c)
-                        n = n + 1
-                    end
-                elseif isModel then
-                    local plrOwned = isPlayerChar(c)
-                    if not plrOwned and (nameIsKiller(c.Name) or c:FindFirstChildOfClass("Humanoid")) then
-                        seen[c] = true
-                        table.insert(out, c)
-                        n = n + 1
-                    elseif depth < 4 then
-                        queue[#queue + 1] = { c, depth + 1 }
-                    end
-                elseif c:IsA("Folder") and depth < 4 then
-                    queue[#queue + 1] = { c, depth + 1 }
-                end
+local function killerTargets()
+    autoFindKillers()
+    local out = {}
+    for m in pairs(S.killerSet) do
+        if m.Parent and m:FindFirstChildOfClass("Humanoid") then
+            table.insert(out, m)
+        else
+            S.killerSet[m] = nil
+        end
+    end
+    return out
+end
+
+local function worldParts(words, cacheKey, atKey)
+    if S[cacheKey] and os.clock() - S[atKey] < 1.5 then return S[cacheKey] end
+    local out = {}
+    local n = 0
+    for _, d in ipairs(WS:GetDescendants()) do
+        n = n + 1
+        if n > 12000 then break end
+        if d:IsA("BasePart") and nameHas(d.Name, words) then
+            local char = LP.Character
+            if not (char and d:IsDescendantOf(char)) then
+                table.insert(out, d)
+                if #out > 200 then break end
             end
         end
     end
-
-    S.npcCache = out
-    S.npcAt = os.clock()
+    S[cacheKey] = out
+    S[atKey] = os.clock()
     return out
+end
+
+local function nearestPart(list, radius)
+    local root = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+    if not root then return nil, nil end
+    local best, bd = nil, radius
+    for _, p in ipairs(list) do
+        if p.Parent then
+            local d = (p.Position - root.Position).Magnitude
+            if d < bd then bd, best = d, p end
+        end
+    end
+    return best, bd
+end
+
+local function survivors()
+    local out = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LP then
+            local c = p.Character
+            local h = c and c:FindFirstChildOfClass("Humanoid")
+            local r = c and c:FindFirstChild("HumanoidRootPart")
+            if h and r and h.Health > 0 then table.insert(out, { c, h, r }) end
+        end
+    end
+    return out
+end
+
+local function nearestSurvivor(radius)
+    local root = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+    if not root then return nil end
+    local best, bd = nil, radius
+    for _, e in ipairs(survivors()) do
+        local d = (e[3].Position - root.Position).Magnitude
+        if d < bd then bd, best = d, e end
+    end
+    return best
 end
 
 local function myChar()
@@ -312,7 +388,7 @@ local function applyHeadless(char, on)
     end
 end
 
--- ================= ESP сквозь стены =================
+-- ================= ESP =================
 local function applyEsp(obj, on, color)
     if not obj then return end
     local hl = obj:FindFirstChild("SVDESP")
@@ -348,9 +424,14 @@ local function refreshEsp()
             if c and c:FindFirstChild("Head") then pcall(applyEsp, c, true, nil) end
         end
     end
-    if CONFIG.espNpc then
-        S.npcCache = nil
-        for _, m in ipairs(npcTargets()) do pcall(applyEsp, m, true, S.npcColor) end
+    if CONFIG.espKiller then
+        for _, m in ipairs(killerTargets()) do pcall(applyEsp, m, true, S.npcColor) end
+    end
+    if CONFIG.espGen then
+        for _, p in ipairs(worldParts(GEN_WORDS, "genCache", "genAt")) do pcall(applyEsp, p, true, S.genColor) end
+    end
+    if CONFIG.espExit then
+        for _, p in ipairs(worldParts(EXIT_WORDS, "exitCache", "exitAt")) do pcall(applyEsp, p, true, S.exitColor) end
     end
 end
 
@@ -514,7 +595,7 @@ local function cleanupParts(list)
     end
 end
 
--- ================= телепорт вперёд =================
+-- ================= телепорт =================
 local function speedHum()
     local char = LP.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -573,6 +654,20 @@ local function endTp()
     end
 end
 
+local function goTo(target)
+    local hum, root = speedHum()
+    if not hum or not root then return false end
+    S.tpTarget = target
+    S.tpT = 0
+    S.tpActive = true
+    pcall(function()
+        hum:ChangeState(Enum.HumanoidStateType.Running)
+        root.CFrame = CFrame.new(target) * (root.CFrame - root.CFrame.Position)
+        hum:Move(Vector3.zero, false)
+    end)
+    return true
+end
+
 local function doTp()
     if not S.tpOn or S.tpActive or S.tpCapturing then return end
     if os.clock() < S.tpCd then return end
@@ -588,16 +683,8 @@ local function doTp()
     local gy = groundY(root, target)
     if gy then target = Vector3.new(target.X, gy, target.Z) end
 
-    S.tpTarget = target
-    S.tpT = 0
-    S.tpActive = true
     S.tpCd = os.clock() + TP.cool
-
-    pcall(function()
-        hum:ChangeState(Enum.HumanoidStateType.Running)
-        root.CFrame = CFrame.new(target) * (root.CFrame - root.CFrame.Position)
-        hum:Move(dir, false)
-    end)
+    goTo(target)
 end
 
 local function tpStep(dt)
@@ -619,6 +706,16 @@ local tpBound = pcall(function()
     RunS:BindToRenderStep("SVDTp", Enum.RenderPriority.Last.Value - 2, tpStep)
 end)
 if not tpBound then track(RunS.RenderStepped:Connect(tpStep)) end
+
+local function tpToPart(part, label)
+    local hum, root = speedHum()
+    if not hum or not root then return end
+    if not part then status(label .. ": не найдено", WARN) return end
+    local pos = part.Position + Vector3.new(0, 4, 0)
+    local gy = groundY(root, pos)
+    if gy then pos = Vector3.new(pos.X, gy, pos.Z) end
+    if goTo(pos) then status("тп: " .. label, OK) end
+end
 
 local function captureKey(cb)
     if S.tpCapturing then return end
@@ -1097,6 +1194,67 @@ local function healAction()
     end
 end
 
+-- ================= авто-функции =================
+local function firePrompt(part, fallbackKey)
+    local prompt = part:FindFirstChildWhichIsA("ProximityPrompt", true)
+    if prompt and fireproximityprompt then
+        pcall(fireproximityprompt, prompt, 1)
+        return
+    end
+    press(fallbackKey)
+end
+
+task.spawn(function()
+    while true do
+        task.wait(0.14)
+        local hum, root = speedHum()
+        if hum and root then
+            if S.repairOn then
+                local g = nearestPart(worldParts(GEN_WORDS, "genCache", "genAt"), S.repairRadius)
+                if g then firePrompt(g, S.repairKey) end
+            end
+            if S.parryOn then
+                if nearestSurvivor(S.parryRadius) then press(S.parryKey) end
+            end
+            if S.carryOn then
+                local e = nearestSurvivor(9)
+                if e and downedNow(e[1], e[2]) then press(S.carryKey) end
+            end
+            if S.hookOn then
+                local e = nearestSurvivor(9)
+                if e then
+                    local hook = nearestPart(worldParts({ "hook", "meat", "post", "peg" }, "hookCache", "hookAt"), 12)
+                    if hook then press(S.hookKey) end
+                end
+            end
+            if S.auraOn then
+                local e = nearestSurvivor(S.auraRadius)
+                if e then
+                    local t = e[3].Position
+                    pcall(function()
+                        hum.AutoRotate = false
+                        root.CFrame = CFrame.lookAt(root.Position, Vector3.new(t.X, root.Position.Y, t.Z))
+                    end)
+                    click()
+                end
+            end
+            if S.speedOn then
+                if math.abs(hum.WalkSpeed - S.speedVal) > 0.5 then
+                    pcall(function() hum.WalkSpeed = S.speedVal end)
+                end
+            end
+            if S.noclip then
+                local char = LP.Character
+                if char then
+                    for _, p in ipairs(char:GetDescendants()) do
+                        if p:IsA("BasePart") and p.CanCollide then pcall(function() p.CanCollide = false end) end
+                    end
+                end
+            end
+        end
+    end
+end)
+
 task.spawn(function()
     while true do
         task.wait(0.4)
@@ -1139,8 +1297,14 @@ local function enforce()
             if c and c:FindFirstChild("Head") then pcall(applyEsp, c, true, nil) end
         end
     end
-    if CONFIG.espNpc then
-        for _, m in ipairs(npcTargets()) do pcall(applyEsp, m, true, S.npcColor) end
+    if CONFIG.espKiller then
+        for _, m in ipairs(killerTargets()) do pcall(applyEsp, m, true, S.npcColor) end
+    end
+    if CONFIG.espGen then
+        for _, p in ipairs(worldParts(GEN_WORDS, "genCache", "genAt")) do pcall(applyEsp, p, true, S.genColor) end
+    end
+    if CONFIG.espExit then
+        for _, p in ipairs(worldParts(EXIT_WORDS, "exitCache", "exitAt")) do pcall(applyEsp, p, true, S.exitColor) end
     end
     if S.third then
         if LP.CameraMode ~= Enum.CameraMode.Classic then pcall(function() LP.CameraMode = Enum.CameraMode.Classic end) end
@@ -1675,29 +1839,11 @@ local function build()
         status(v and "фиксация: жёсткая" or "фиксация: мягкая")
     end, 26)
 
-    section("esp сквозь стены")
-    S.setEsp = row("Игроки", CONFIG.esp, function(v)
+    section("esp игроки")
+    S.setEsp = row("Все игроки", CONFIG.esp, function(v)
         CONFIG.esp = v
         refreshEsp()
         status(v and "esp игроков вкл" or "esp игроков выкл")
-    end)
-    S.setEspNpc = row("Киллер и NPC", CONFIG.espNpc, function(v)
-        CONFIG.espNpc = v
-        S.npcCache = nil
-        refreshEsp()
-        status(v and "esp киллера вкл" or "esp киллера выкл")
-    end)
-    button("Найти киллера (в консоль)", function()
-        local found = 0
-        for _, d in ipairs(WS:GetDescendants()) do
-            if found > 60 then break end
-            if d:IsA("Model") and d:FindFirstChildOfClass("Humanoid") and not isPlayerChar(d) then
-                print("[SVD] кандидат:", d:GetFullName())
-                found = found + 1
-            end
-        end
-        print("[SVD] всего кандидатов:", found)
-        status("кандидатов: " .. found .. " (F9)")
     end)
 
     local swWrap = Instance.new("Frame")
@@ -1708,7 +1854,6 @@ local function build()
     swGrid.CellSize = UDim2.new(0, 26, 0, 22)
     swGrid.CellPadding = UDim2.fromOffset(4, 4)
     swGrid.FillDirectionMaxCells = 8
-
     for _, sc in ipairs({
         { "сталь", Color3.fromRGB(150, 180, 205) },
         { "лёд",   Color3.fromRGB(140, 215, 235) },
@@ -1739,47 +1884,72 @@ local function build()
         b.MouseEnter:Connect(function() bs.Color = ACC2 end)
         b.MouseLeave:Connect(function() bs.Color = LINE end)
     end
-
-    local npcWrap = Instance.new("Frame")
-    npcWrap.Size = UDim2.new(1, -16, 0, 26)
-    npcWrap.BackgroundTransparency = 1
-    npcWrap.Parent = S.panel
-    local npcGrid = Instance.new("UIGridLayout", npcWrap)
-    npcGrid.CellSize = UDim2.new(0, 26, 0, 22)
-    npcGrid.CellPadding = UDim2.fromOffset(4, 4)
-    npcGrid.FillDirectionMaxCells = 8
-    for _, sc in ipairs({
-        { "красный", Color3.fromRGB(235, 85, 85) },
-        { "алый", Color3.fromRGB(255, 60, 60) },
-        { "оранж", Color3.fromRGB(255, 150, 60) },
-        { "малиновый", Color3.fromRGB(220, 50, 130) },
-        { "белый", Color3.fromRGB(245, 245, 245) },
-    }) do
-        local b = Instance.new("TextButton")
-        b.BackgroundColor3 = sc[2]
-        b.BorderSizePixel = 0
-        b.AutoButtonColor = false
-        b.Text = ""
-        b.Parent = npcWrap
-        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 4)
-        local bs = Instance.new("UIStroke", b)
-        bs.Color = LINE
-        bs.Thickness = 1
-        b.MouseButton1Click:Connect(function()
-            S.npcColor = sc[2]
-            CONFIG.espNpc = true
-            if S.setEspNpc then S.setEspNpc(true) else refreshEsp() end
-            refreshEsp()
-            status("цвет киллера: " .. sc[1])
-        end)
-        b.MouseEnter:Connect(function() bs.Color = ACC2 end)
-        b.MouseLeave:Connect(function() bs.Color = LINE end)
-    end
-
     slider("Прозрачность заливки", 0, 90, math.floor(S.espFill * 100), function(v)
         S.espFill = v / 100
         if CONFIG.esp then refreshEsp() end
     end, 5)
+
+    section("бинды")
+    local menuBtn = button("Меню: " .. S.menuKey.Name, function()
+        menuBtn.Text = "нажми клавишу..."
+        captureKey(function(k)
+            S.menuKey = k
+            menuBtn.Text = "Меню: " .. k.Name
+            bindMenu()
+            status("меню на " .. k.Name)
+        end)
+    end)
+    local camBtn = button("Камера: " .. S.camKey.Name, function()
+        camBtn.Text = "нажми клавишу..."
+        captureKey(function(k)
+            S.camKey = k
+            camBtn.Text = "Камера: " .. k.Name
+            bindCamKey()
+            status("камера на " .. k.Name)
+        end)
+    end)
+
+    section("сброс")
+    button("Убрать всё", function()
+        CONFIG.headless, CONFIG.korblox, CONFIG.force = false, false, false
+        CONFIG.esp, CONFIG.espKiller, CONFIG.espGen, CONFIG.espExit = false, false, false, false
+        S.tpOn, S.protect, S.holdHp, S.healOn = false, false, false, false
+        S.speedOn, S.noclip, S.repairOn, S.parryOn, S.carryOn, S.hookOn, S.auraOn = false, false, false, false, false, false, false
+        if S.setHeadless then S.setHeadless(false) end
+        if S.setKor then S.setKor(false) end
+        if S.setForce then S.setForce(false) end
+        if S.setTp then S.setTp(false) end
+        if S.setEsp then S.setEsp(false) end
+        if S.setEspKiller then S.setEspKiller(false) end
+        if S.setEspGen then S.setEspGen(false) end
+        if S.setEspExit then S.setEspExit(false) end
+        if S.setHeal then S.setHeal(false) end
+        if S.setProtect then S.setProtect(false) end
+        if S.setHoldHp then S.setHoldHp(false) end
+        if S.setSpeed then S.setSpeed(false) end
+        if S.setNoclip then S.setNoclip(false) end
+        if S.setRepair then S.setRepair(false) end
+        if S.setParry then S.setParry(false) end
+        if S.setCarry then S.setCarry(false) end
+        if S.setHook then S.setHook(false) end
+        if S.setAura then S.setAura(false) end
+        if S.setThird then S.setThird(false) end
+        if S.setBoost then S.setBoost(false) end
+        pcall(function() CAS:UnbindAction("SVDHeal") end)
+        pcall(function() CAS:UnbindAction("SVDTp") end)
+        syncFps()
+        pcall(clearHazards)
+        local list = targets()
+        for i = 1, #list do
+            pcall(applyHeadless, list[i], false)
+            pcall(clearKor, list[i])
+        end
+        pcall(clearEsp)
+        pcall(applySky, "off")
+        S.fovTarget = 70
+        pcall(applyFov)
+        status("всё выключено", OK)
+    end, true)
 
     -- НЕБО
     S.panel = S.pages.sky
@@ -1813,25 +1983,112 @@ local function build()
         b.MouseLeave:Connect(function() tw(b, 0.12, { BackgroundColor3 = CARD, TextColor3 = TXT }) end)
     end
 
-    -- ДВИЖЕНИЕ
-    S.panel = S.pages.move
-    section("телепорт вперёд")
+    -- ВЫЖИВШИЙ
+    S.panel = S.pages.surv
+    section("генераторы")
+    S.setRepair = row("Авторемонт", S.repairOn, function(v)
+        S.repairOn = v
+        status(v and "авторемонт вкл" or "авторемонт выкл")
+    end)
+    slider("Радиус", 6, 30, S.repairRadius, function(v) S.repairRadius = v end, 1)
+    local repBtn = button("Клавиша ремонта: " .. S.repairKey.Name, function()
+        repBtn.Text = "нажми клавишу..."
+        captureKey(function(k)
+            S.repairKey = k
+            repBtn.Text = "Клавиша ремонта: " .. k.Name
+            status("ремонт на " .. k.Name)
+        end)
+    end)
+
+    section("скиллчеки")
+    row("Отключить скиллчеки", false, function(v)
+        S.skillOff = v
+        status(v and "скиллчеки откл" or "скиллчеки вкл")
+    end)
+
+    section("esp объекты")
+    S.setEspKiller = row("Киллер", CONFIG.espKiller, function(v)
+        CONFIG.espKiller = v
+        refreshEsp()
+        status(v and "esp киллера вкл" or "esp киллера выкл")
+    end)
+    button("Пометить киллера (ближайший)", function()
+        local root = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+        if not root then return end
+        local best, bd = nil, 1e9
+        for _, d in ipairs(WS:GetDescendants()) do
+            if d:IsA("Model") and d ~= LP.Character and d:FindFirstChildOfClass("Humanoid") and d:FindFirstChild("HumanoidRootPart") then
+                local dist = (d.HumanoidRootPart.Position - root.Position).Magnitude
+                if dist < bd then bd, best = dist, d end
+            end
+        end
+        if best then
+            S.killerSet[best] = true
+            CONFIG.espKiller = true
+            if S.setEspKiller then S.setEspKiller(true) else refreshEsp() end
+            refreshEsp()
+            status("помечен: " .. best.Name .. string.format(" (%.0f studs)", bd), OK)
+        else
+            status("рядом никого", WARN)
+        end
+    end)
+    S.setEspGen = row("Генераторы", CONFIG.espGen, function(v)
+        CONFIG.espGen = v
+        refreshEsp()
+        status(v and "esp генераторов вкл" or "esp генераторов выкл")
+    end)
+    S.setEspExit = row("Выходы", CONFIG.espExit, function(v)
+        CONFIG.espExit = v
+        refreshEsp()
+        status(v and "esp выходов вкл" or "esp выходов выкл")
+    end)
+
+    section("телепорты")
+    button("К генератору", function()
+        tpToPart(nearestPart(worldParts(GEN_WORDS, "genCache", "genAt"), 999), "генератор")
+    end)
+    button("К выходу", function()
+        tpToPart(nearestPart(worldParts(EXIT_WORDS, "exitCache", "exitAt"), 999), "выход")
+    end)
     S.setTp = row("ТП вперёд", S.tpOn, function(v)
         S.tpOn = v
         if not v then endTp() end
         bindTp()
-        status(v and "тп вкл" or "тп выкл")
+        status(v and "тп вперёд вкл" or "тп вперёд выкл")
     end)
-    slider("Дистанция", 2, 20, TP.dist, function(v) TP.dist = v end, 1)
-    slider("Перезарядка", 0.2, 2, TP.cool, function(v) TP.cool = v end, 0.05, function(v) return string.format("%.2f", v) end)
-    local keyBtn = button("Клавиша тп: " .. S.tpKey.Name, function()
+    slider("Дистанция ТП", 2, 20, TP.dist, function(v) TP.dist = v end, 1)
+    slider("Перезарядка ТП", 0.2, 2, TP.cool, function(v) TP.cool = v end, 0.05, function(v) return string.format("%.2f", v) end)
+    local keyBtn = button("Клавиша ТП: " .. S.tpKey.Name, function()
         keyBtn.Text = "нажми клавишу..."
         captureKey(function(k)
             S.tpKey = k
-            keyBtn.Text = "Клавиша тп: " .. k.Name
+            keyBtn.Text = "Клавиша ТП: " .. k.Name
             bindTp()
             status("тп на " .. k.Name)
         end)
+    end)
+
+    section("движение")
+    S.setSpeed = row("Ускорение", S.speedOn, function(v)
+        S.speedOn = v
+        if not v then
+            local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+            if hum then pcall(function() hum.WalkSpeed = 16 end) end
+        end
+        status(v and "ускорение вкл" or "ускорение выкл")
+    end)
+    slider("Скорость", 20, 120, S.speedVal, function(v) S.speedVal = v end, 5)
+    S.setNoclip = row("Noclip", S.noclip, function(v)
+        S.noclip = v
+        if not v then
+            local char = LP.Character
+            if char then
+                for _, p in ipairs(char:GetDescendants()) do
+                    if p:IsA("BasePart") then pcall(function() p.CanCollide = true end) end
+                end
+            end
+        end
+        status(v and "noclip вкл" or "noclip выкл")
     end)
 
     section("лечение")
@@ -1851,6 +2108,68 @@ local function build()
         end)
     end)
     button("Лечиться сейчас", function() healAction() end, true)
+    S.setProtect = row("Иммунитет к урону", S.protect, function(v)
+        S.protect = v
+        if v then scanHazards() else clearHazards() end
+        status(v and "иммунитет вкл" or "иммунитет выкл")
+    end)
+    S.setHoldHp = row("Держать здоровье", S.holdHp, function(v)
+        S.holdHp = v
+        if v then heal() end
+        status(v and "здоровье зафиксировано" or "здоровье свободно")
+    end)
+
+    -- УБИЙЦА
+    S.panel = S.pages.kill
+    section("парирование")
+    S.setParry = row("Auto Parry", S.parryOn, function(v)
+        S.parryOn = v
+        status(v and "parry вкл" or "parry выкл")
+    end)
+    slider("Радиус", 4, 25, S.parryRadius, function(v) S.parryRadius = v end, 1)
+    local parBtn = button("Клавиша парирования: " .. S.parryKey.Name, function()
+        parBtn.Text = "нажми клавишу..."
+        captureKey(function(k)
+            S.parryKey = k
+            parBtn.Text = "Клавиша парирования: " .. k.Name
+            status("парирование на " .. k.Name)
+        end)
+    end)
+
+    section("захват")
+    S.setCarry = row("Auto Carry", S.carryOn, function(v)
+        S.carryOn = v
+        status(v and "carry вкл" or "carry выкл")
+    end)
+    local carBtn = button("Клавиша подбора: " .. S.carryKey.Name, function()
+        carBtn.Text = "нажми клавишу..."
+        captureKey(function(k)
+            S.carryKey = k
+            carBtn.Text = "Клавиша подбора: " .. k.Name
+            status("подбор на " .. k.Name)
+        end)
+    end)
+    S.setHook = row("Auto Hook", S.hookOn, function(v)
+        S.hookOn = v
+        status(v and "hook вкл" or "hook выкл")
+    end)
+    local hookBtn = button("Клавиша крюка: " .. S.hookKey.Name, function()
+        hookBtn.Text = "нажми клавишу..."
+        captureKey(function(k)
+            S.hookKey = k
+            hookBtn.Text = "Клавиша крюка: " .. k.Name
+            status("крюк на " .. k.Name)
+        end)
+    end)
+
+    section("атака")
+    S.setAura = row("Kill Aura", S.auraOn, function(v)
+        S.auraOn = v
+        local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+        if not v and hum then pcall(function() hum.AutoRotate = true end) end
+        status(v and "аура вкл" or "аура выкл")
+    end)
+    slider("Радиус", 4, 30, S.auraRadius, function(v) S.auraRadius = v end, 1)
 
     -- КАМЕРА
     S.panel = S.pages.cam
@@ -1880,73 +2199,6 @@ local function build()
         syncFps()
         status("boost переприменён")
     end)
-
-    -- ПРОЧЕЕ
-    S.panel = S.pages.misc
-    section("здоровье")
-    S.setProtect = row("Иммунитет к урону", S.protect, function(v)
-        S.protect = v
-        if v then scanHazards() else clearHazards() end
-        status(v and "иммунитет вкл" or "иммунитет выкл")
-    end)
-    S.setHoldHp = row("Держать здоровье", S.holdHp, function(v)
-        S.holdHp = v
-        if v then heal() end
-        status(v and "здоровье зафиксировано" or "здоровье свободно")
-    end)
-    button("Просканировать опасные части", function() scanHazards() status("скан выполнен") end)
-
-    section("бинды")
-    local menuBtn = button("Меню: " .. S.menuKey.Name, function()
-        menuBtn.Text = "нажми клавишу..."
-        captureKey(function(k)
-            S.menuKey = k
-            menuBtn.Text = "Меню: " .. k.Name
-            bindMenu()
-            status("меню на " .. k.Name)
-        end)
-    end)
-    local camBtn = button("Камера: " .. S.camKey.Name, function()
-        camBtn.Text = "нажми клавишу..."
-        captureKey(function(k)
-            S.camKey = k
-            camBtn.Text = "Камера: " .. k.Name
-            bindCamKey()
-            status("камера на " .. k.Name)
-        end)
-    end)
-
-    section("сброс")
-    button("Убрать всё", function()
-        CONFIG.headless, CONFIG.korblox, CONFIG.force = false, false, false
-        CONFIG.esp, CONFIG.espNpc = false, false
-        S.tpOn, S.protect, S.holdHp, S.healOn = false, false, false, false
-        if S.setHeadless then S.setHeadless(false) end
-        if S.setKor then S.setKor(false) end
-        if S.setForce then S.setForce(false) end
-        if S.setTp then S.setTp(false) end
-        if S.setEsp then S.setEsp(false) end
-        if S.setEspNpc then S.setEspNpc(false) end
-        if S.setHeal then S.setHeal(false) end
-        if S.setProtect then S.setProtect(false) end
-        if S.setHoldHp then S.setHoldHp(false) end
-        if S.setThird then S.setThird(false) end
-        if S.setBoost then S.setBoost(false) end
-        pcall(function() CAS:UnbindAction("SVDHeal") end)
-        pcall(function() CAS:UnbindAction("SVDTp") end)
-        syncFps()
-        pcall(clearHazards)
-        local list = targets()
-        for i = 1, #list do
-            pcall(applyHeadless, list[i], false)
-            pcall(clearKor, list[i])
-        end
-        pcall(clearEsp)
-        pcall(applySky, "off")
-        S.fovTarget = 70
-        pcall(applyFov)
-        status("всё выключено", OK)
-    end, true)
 
     setTab("look")
 
