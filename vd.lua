@@ -84,7 +84,7 @@ local PASSWORD = "3986111"
 
 local CONFIG = {
     headless = false, korblox = false, force = false,
-    esp = false, espKiller = false, noTurnSlow = false, speedUp = false, antiSnap = true,
+    esp = false, espKiller = false, noTurnSlow = false, speedUp = false,
     oldLight = false,
 }
 
@@ -107,11 +107,13 @@ local S = {
     killerSet = setmetatable({}, { __mode = "k" }), killerAt = 0,
 
     ntsInstant = false, ntsMul = 1, ntsMulSet = nil,
-    spdMul = 1.1, spdMode = "impulse", wsBase = nil, wsWritten = nil,
-    pulseOn = false, pulseOnT = 0.45, pulseOffT = 0.35, pulseT = 0,
-    lastPos = nil, lastT = 0, snapCount = 0, snapAt = 0, snapTotal = 0, holdUntil = 0,
+    spdMul = 1.12, spdSet = nil,
+    eff = 1, autoDrop = 0, lastDrop = 0,
+    pulseT = 0, pulseOnT = 0.45, pulseOffT = 0.35,
+    lastPos = nil, lastT = 0, snapAt = 0, snapTotal = 0, holdUntil = 0,
     measAcc = 0, measT = 0, meterLabel = nil,
 
+    bright = 0, gamma = 0, setBright = nil, setGamma = nil,
     oldSaved = nil,
 
     fovTarget = 70, fovWriting = false,
@@ -128,7 +130,7 @@ local S = {
     statusLabel = nil, statusToken = 0, open = false,
     setHeadless = nil, setKor = nil, setForce = nil, setThird = nil, setBoost = nil,
     setEsp = nil, setEspKiller = nil, setNts = nil, setNtsInstant = nil,
-    setSpeedUp = nil, setAntiSnap = nil, setPulse = nil, spdSet = nil, setOldLight = nil,
+    setSpeedUp = nil, setOldLight = nil,
 }
 
 local TABS = {
@@ -136,6 +138,7 @@ local TABS = {
     { id = "sky",  label = "Небо" },
     { id = "move", label = "Мувмент" },
     { id = "cam",  label = "Камера" },
+    { id = "gfx",  label = "Графика" },
     { id = "fps",  label = "FPS" },
     { id = "old",  label = "olddbd" },
 }
@@ -518,33 +521,27 @@ local function snapDetect(root)
         local vel = Vector3.new(v.X, 0, v.Z)
         if moved.Magnitude > 0.08 and vel.Magnitude > 2 then
             if moved.Unit:Dot(vel.Unit) < -0.5 then
-                S.snapCount = S.snapCount + 1
+                S.autoDrop = math.min(S.autoDrop + 0.03, 0.35)
+                S.lastDrop = now
+                S.holdUntil = now + 0.5
                 S.snapTotal = S.snapTotal + 1
                 S.snapAt = now
-                S.holdUntil = now + 0.55
             end
         end
     end
     S.lastPos = p
     S.lastT = now
-    if now - S.snapAt > 6 then S.snapCount = 0 end
 end
 
 local function setSpeedUp(on)
     CONFIG.speedUp = on
-    S.wsWritten = nil
-    S.wsBase = nil
-    S.snapCount = 0
-    S.snapTotal = 0
+    S.eff = 1
+    S.autoDrop = 0
     S.pulseT = 0
     S.holdUntil = 0
+    S.snapTotal = 0
     S.lastPos = nil
-    local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
-    if on then
-        if hum then S.wsBase = hum.WalkSpeed end
-    else
-        if hum and S.wsBase then pcall(function() hum.WalkSpeed = S.wsBase end) end
-    end
+    S.lastDrop = os.clock()
 end
 
 local function driveStep(dt)
@@ -560,49 +557,35 @@ local function driveStep(dt)
 
     if CONFIG.speedUp then
         local now = os.clock()
-        local eff = S.spdMul
-        if CONFIG.antiSnap then
-            if now < S.holdUntil then
-                eff = 1
-            else
-                eff = math.max(1, S.spdMul - 0.03 * math.min(S.snapCount, 5))
-            end
-        end
-        if S.pulseOn then
-            S.pulseT = S.pulseT + dt
-            if S.pulseT > S.pulseOnT + S.pulseOffT then S.pulseT = 0 end
-            if S.pulseT > S.pulseOnT then eff = 1 end
+
+        if now - S.lastDrop > 1 then
+            S.autoDrop = math.max(0, S.autoDrop - 0.012 * (now - S.lastDrop))
+            S.lastDrop = now
         end
 
-        if S.spdMode == "walk" then
-            local cur = hum.WalkSpeed
-            if S.wsWritten and math.abs(cur - S.wsWritten) > 0.01 then S.wsBase = cur end
-            if not S.wsBase then S.wsBase = cur end
-            local target = math.min(S.wsBase * eff, 500)
-            local step = math.max(0.6, S.wsBase * 1.6) * dt
-            local nv
-            if math.abs(target - cur) > step then
-                nv = cur + (target > cur and step or -step)
-            else
-                nv = target
-            end
-            if math.abs(nv - cur) > 0.005 then pcall(function() hum.WalkSpeed = nv end) end
-            S.wsWritten = nv
+        local goal = math.max(1, S.spdMul - S.autoDrop)
+        if S.eff < goal then
+            S.eff = math.min(goal, S.eff + 1.2 * dt)
         else
-            local md = hum.MoveDirection
-            if md.Magnitude > 0.05 and eff > 1.001 then
-                local dir = md.Unit
-                local spd = hum.WalkSpeed * eff
-                if S.spdMode == "warp" then
-                    local off = dir * ((spd - hum.WalkSpeed) * dt)
-                    pcall(function() root.CFrame = root.CFrame + off end)
-                else
-                    local v = root.AssemblyLinearVelocity
-                    pcall(function()
-                        root.AssemblyLinearVelocity = Vector3.new(dir.X * spd, v.Y, dir.Z * spd)
-                    end)
-                end
-            end
+            S.eff = goal
+        end
+
+        S.pulseT = S.pulseT + dt
+        if S.pulseT > S.pulseOnT + S.pulseOffT then S.pulseT = 0 end
+
+        local eff = S.eff
+        if now < S.holdUntil or S.pulseT > S.pulseOnT then eff = 1 end
+
+        local md = hum.MoveDirection
+        if md.Magnitude > 0.05 and eff > 1.001 then
+            local dir = md.Unit
+            local extra = hum.WalkSpeed * (eff - 1)
+            local vs = hum.WalkSpeed + extra * 0.6
+            pcall(function() root.CFrame = root.CFrame + dir * (extra * 0.4 * dt) end)
+            local v = root.AssemblyLinearVelocity
+            pcall(function()
+                root.AssemblyLinearVelocity = Vector3.new(dir.X * vs, v.Y, dir.Z * vs)
+            end)
         end
     end
 
@@ -962,6 +945,24 @@ local function applyOldLight(on)
     end
 end
 
+local function applyGamma()
+    local cc = Lighting:FindFirstChild("SVDGAMMA")
+    if S.bright <= 0 and S.gamma <= 0 then
+        if cc then pcall(function() cc:Destroy() end) end
+        return
+    end
+    if not cc then
+        cc = Instance.new("ColorCorrectionEffect")
+        cc.Name = "SVDGAMMA"
+        cc.TintColor = Color3.fromRGB(255, 255, 255)
+        cc.Parent = Lighting
+    end
+    local g = S.gamma / 100
+    cc.Brightness = (S.bright / 100) * 0.9
+    cc.Contrast = -g * 0.45
+    cc.Saturation = g * 0.18
+end
+
 local function enforce()
     if not S.unlocked then return end
     if not S.partsFolder or not S.partsFolder.Parent then pcall(getFolder) end
@@ -991,6 +992,7 @@ local function enforce()
     pcall(applyFov)
     if S.skyMode ~= "off" then pcall(syncSky) end
     if CONFIG.oldLight then pcall(applyOldLight, true) end
+    if S.bright > 0 or S.gamma > 0 then pcall(applyGamma) end
 end
 
 pcall(function()
@@ -1018,10 +1020,9 @@ local function watchChar(char)
     S.watched[char] = true
     S.cmTries[char] = nil
     S.charMode[char] = nil
-    S.wsBase = nil
-    S.wsWritten = nil
     S.lastPos = nil
     S.holdUntil = 0
+    S.eff = 1
     enforce()
     for _, d in ipairs({ 0.2, 0.5, 0.9, 1.5, 2.5 }) do task.delay(d, enforce) end
 
@@ -1043,8 +1044,8 @@ local function watchChar(char)
     if hum then
         track(hum:GetPropertyChangedSignal("RigType"):Connect(function() task.defer(enforce) end))
         track(hum.Died:Connect(function()
-            S.wsWritten = nil
             S.lastPos = nil
+            S.eff = 1
             for _, d in ipairs({ 0.3, 0.8 }) do task.delay(d, enforce) end
         end))
     end
@@ -1071,7 +1072,8 @@ task.spawn(function()
                 local m = 0
                 if S.measT > 0 then m = S.measAcc / S.measT end
                 S.measAcc, S.measT = 0, 0
-                S.meterLabel.Text = string.format("факт %.1f st/s · откатов %d", m, S.snapTotal)
+                S.meterLabel.Text = string.format("факт %.1f st/s · потолок %d%% · откатов %d",
+                    m, math.floor((S.spdMul - S.autoDrop) * 100), S.snapTotal)
             else
                 S.meterLabel.Text = "выкл"
             end
@@ -1662,69 +1664,9 @@ local function build()
         setSpeedUp(v)
         status(v and "подкрутка скорости вкл" or "подкрутка скорости выкл")
     end)
-
-    local modeWrap = Instance.new("Frame")
-    modeWrap.Size = UDim2.new(1, -16, 0, 24)
-    modeWrap.BackgroundTransparency = 1
-    modeWrap.Parent = S.panel
-    local modeGrid = Instance.new("UIGridLayout", modeWrap)
-    modeGrid.CellSize = UDim2.new(0.333, -3, 0, 22)
-    modeGrid.CellPadding = UDim2.fromOffset(4, 4)
-    local MODES = {
-        { "walk", "WalkSpeed" },
-        { "impulse", "Импульс" },
-        { "warp", "Сдвиг" },
-    }
-    local modeBtns = {}
-    local function paintModes()
-        for k, b in pairs(modeBtns) do
-            if k == S.spdMode then
-                b.BackgroundColor3 = ACC
-                b.TextColor3 = Color3.fromRGB(235, 240, 246)
-            else
-                b.BackgroundColor3 = CARD
-                b.TextColor3 = TXT
-            end
-        end
-    end
-    for _, m in ipairs(MODES) do
-        local b = Instance.new("TextButton")
-        b.BackgroundColor3 = CARD
-        b.BorderSizePixel = 0
-        b.AutoButtonColor = false
-        b.Font = Enum.Font.GothamMedium
-        b.TextSize = 9
-        b.TextColor3 = TXT
-        b.Text = m[2]
-        b.Parent = modeWrap
-        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 4)
-        modeBtns[m[1]] = b
-        b.MouseButton1Click:Connect(function()
-            S.spdMode = m[1]
-            S.snapCount = 0
-            S.holdUntil = 0
-            S.wsBase = nil
-            S.wsWritten = nil
-            paintModes()
-            status("режим: " .. m[2])
-        end)
-    end
-    paintModes()
-
     S.spdSet = slider("Множитель", 105, 150, math.floor(S.spdMul * 100), function(v)
         S.spdMul = v / 100
     end, 5, function(v) return tostring(v) .. "%" end)
-    S.setAntiSnap = row("Защита от отката", CONFIG.antiSnap, function(v)
-        CONFIG.antiSnap = v
-        S.snapCount = 0
-        S.holdUntil = 0
-        status(v and "защита от отката вкл" or "защита от отката выкл")
-    end, 26)
-    S.setPulse = row("Импульсами (паузы)", S.pulseOn, function(v)
-        S.pulseOn = v
-        S.pulseT = 0
-        status(v and "импульсный режим вкл" or "импульсный режим выкл")
-    end, 26)
 
     S.meterLabel = Instance.new("TextLabel")
     S.meterLabel.Size = UDim2.new(1, -16, 0, 14)
@@ -1738,9 +1680,9 @@ local function build()
 
     button("Сбросить множитель", function()
         S.spdMul = 1
-        if S.spdSet then S.spdSet(100) end
-        S.snapCount = 0
+        S.autoDrop = 0
         S.snapTotal = 0
+        if S.spdSet then S.spdSet(100) end
         status("множитель сброшен")
     end)
 
@@ -1761,6 +1703,27 @@ local function build()
     S.setThird = row("Третье лицо", S.third, function(v)
         applyThird(v)
         status(v and "камера: третье лицо" or "камера: обычная")
+    end)
+
+    S.panel = S.pages.gfx
+    section("яркость и гамма")
+    S.setBright = slider("Яркость", 0, 100, math.floor(S.bright), function(v)
+        S.bright = v
+        applyGamma()
+        status("яркость: " .. tostring(v) .. "%")
+    end, 5)
+    S.setGamma = slider("Гамма", 0, 100, math.floor(S.gamma), function(v)
+        S.gamma = v
+        applyGamma()
+        status("гамма: " .. tostring(v) .. "%")
+    end, 5)
+    button("Сбросить свет", function()
+        S.bright = 0
+        S.gamma = 0
+        if S.setBright then S.setBright(0) end
+        if S.setGamma then S.setGamma(0) end
+        applyGamma()
+        status("яркость и гамма сброшены")
     end)
 
     S.panel = S.pages.fps
@@ -1816,8 +1779,8 @@ local function build()
         pcall(function() RunS:UnbindFromRenderStep("SVDDrive") end)
         pcall(function() CAS:UnbindAction("SVDMenu") end)
         pcall(function() CAS:UnbindAction("SVDCam") end)
-        pcall(function() if CONFIG.speedUp then setSpeedUp(false) end end)
         pcall(function() if CONFIG.oldLight then applyOldLight(false) end end)
+        pcall(applyGamma)
         if S.partsFolder then
             for _, o in ipairs(S.partsFolder:GetChildren()) do pcall(function() o:Destroy() end) end
         end
