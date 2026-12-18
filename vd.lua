@@ -83,7 +83,7 @@ local WARN  = Color3.fromRGB(198, 162, 108)
 
 local CONFIG = {
     headless = false, korblox = false, force = false,
-    esp = false, espKiller = false,
+    esp = false, espKiller = false, noTurnSlow = false,
 }
 
 local KILLER_WORDS = { "killer", "murder", "monster", "maniac", "hunter", "boss", "entity",
@@ -104,8 +104,7 @@ local S = {
     npcColor = Color3.fromRGB(235, 85, 85),
     killerSet = setmetatable({}, { __mode = "k" }), killerAt = 0,
 
-    spinOn = false, spinKey = Enum.KeyCode.C, spinRadius = 4, spinSpeed = 540, spinDir = 1,
-    spinning = false, spinCenter = nil, spinAngle = 0, spinBaseWS = 16, spinAuto = true,
+    noTurnSlow = false, ntsInstant = false, ntsMul = 1, ntsMulSet = nil,
 
     fovTarget = 70, fovWriting = false,
     third = false, camMode = nil, camMin = nil, camMax = nil,
@@ -120,7 +119,7 @@ local S = {
     gui = nil, shell = nil, panel = nil, pages = {}, tabBtns = {}, activeTab = nil, pageTitle = nil,
     statusLabel = nil, statusToken = 0, open = false,
     setHeadless = nil, setKor = nil, setForce = nil, setThird = nil, setBoost = nil,
-    setEsp = nil, setEspKiller = nil, setSpin = nil, setSpinDir = nil,
+    setEsp = nil, setEspKiller = nil, setNts = nil, setNtsInstant = nil,
 }
 
 local TABS = {
@@ -491,68 +490,43 @@ local function cleanupParts(list)
     end
 end
 
--- ================= крутка 360 =================
-local function speedHum()
+-- ================= разворот без замедления =================
+local function moveHum()
     local char = LP.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
-    if not hum or hum.Health <= 0 then return nil, nil end
+    if not hum or hum.Health <= 0 or hum.Sit then return nil, nil end
+    local st = hum:GetState()
+    if st == Enum.HumanoidStateType.Swimming or st == Enum.HumanoidStateType.Climbing
+        or st == Enum.HumanoidStateType.Seated or st == Enum.HumanoidStateType.FallingDown then
+        return nil, nil
+    end
     local root = hum.RootPart
     if not root then return nil, nil end
     return hum, root
 end
 
-local function startSpin()
-    if not S.spinOn or S.spinning then return end
-    local hum, root = speedHum()
+local function ntsStep()
+    if not CONFIG.noTurnSlow then return end
+    local hum, root = moveHum()
     if not hum or not root then return end
-    S.spinning = true
-    S.spinCenter = root.Position
-    S.spinAngle = 0
-    S.spinBaseWS = hum.WalkSpeed
-    S.spinAuto = hum.AutoRotate
-    pcall(function()
-        hum.WalkSpeed = 0
-        hum.AutoRotate = false
-        hum:ChangeState(Enum.HumanoidStateType.Running)
-    end)
-end
-
-local function stopSpin()
-    if not S.spinning then return end
-    S.spinning = false
-    S.spinCenter = nil
-    local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
-    if hum then
-        pcall(function()
-            hum.WalkSpeed = S.spinBaseWS or 16
-            hum.AutoRotate = S.spinAuto ~= false
-            hum:Move(Vector3.zero, false)
-        end)
+    local md = hum.MoveDirection
+    if md.Magnitude < 0.05 then return end
+    local dir = md.Unit
+    local spd = hum.WalkSpeed * S.ntsMul
+    if S.ntsInstant and hum.AutoRotate then
+        local p = root.Position
+        pcall(function() root.CFrame = CFrame.lookAt(p, p + dir) end)
     end
-end
-
-local function spinStep(dt)
-    if not S.spinning then return end
-    local hum, root = speedHum()
-    if not hum or not root or not S.spinCenter then stopSpin() return end
-
-    S.spinAngle = S.spinAngle + math.rad(S.spinSpeed) * dt * S.spinDir
-
-    local c = S.spinCenter
-    local sx, sz = math.cos(S.spinAngle), math.sin(S.spinAngle)
-    local y = root.Position.Y
-    local pos = Vector3.new(c.X + sx * S.spinRadius, y, c.Z + sz * S.spinRadius)
-    local tan = Vector3.new(-sz * S.spinDir, 0, sx * S.spinDir)
-
+    local v = root.AssemblyLinearVelocity
     pcall(function()
-        root.CFrame = CFrame.lookAt(pos, pos + tan)
+        root.AssemblyLinearVelocity = Vector3.new(dir.X * spd, v.Y, dir.Z * spd)
     end)
 end
 
-local spinBound = pcall(function()
-    RunS:BindToRenderStep("SVDSpin", Enum.RenderPriority.Last.Value - 3, spinStep)
+local ntsBound = pcall(function()
+    RunS:BindToRenderStep("SVDNts", Enum.RenderPriority.Last.Value - 2, ntsStep)
 end)
-if not spinBound then track(RunS.RenderStepped:Connect(spinStep)) end
+if not ntsBound then track(RunS.RenderStepped:Connect(ntsStep)) end
 
 -- ================= камера =================
 local function applyFov()
@@ -916,7 +890,6 @@ local function watchChar(char)
     if hum then
         track(hum:GetPropertyChangedSignal("RigType"):Connect(function() task.defer(enforce) end))
         track(hum.Died:Connect(function()
-            S.spinning = false
             for _, d in ipairs({ 0.3, 0.8 }) do task.delay(d, enforce) end
         end))
     end
@@ -1171,26 +1144,6 @@ end
 local function bindCamKey()
     bindAction("SVDCam", function() return S.camKey end, function()
         if S.setThird then S.setThird(not S.third) else applyThird(not S.third) end
-    end)
-end
-
-local function bindSpin()
-    pcall(function() CAS:UnbindAction("SVDSpin") end)
-    if not S.spinOn then return end
-    pcall(function()
-        CAS:BindActionAtPriority("SVDSpin", function(_, state, input)
-            if UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
-            if S.capturing then return Enum.ContextActionResult.Pass end
-            if input.KeyCode ~= S.spinKey then return Enum.ContextActionResult.Pass end
-            if state == Enum.UserInputState.Begin then
-                startSpin()
-                return Enum.ContextActionResult.Sink
-            elseif state == Enum.UserInputState.End or state == Enum.UserInputState.Cancel then
-                stopSpin()
-                return Enum.ContextActionResult.Sink
-            end
-            return Enum.ContextActionResult.Pass
-        end, false, Enum.ContextActionPriority.High.Value, S.spinKey)
     end)
 end
 
@@ -1558,27 +1511,22 @@ local function build()
 
     -- МУВМЕНТ
     S.panel = S.pages.move
-    section("крутка 360")
-    S.setSpin = row("360 (удерживать)", S.spinOn, function(v)
-        S.spinOn = v
-        if not v then stopSpin() end
-        bindSpin()
-        status(v and "360 вкл" or "360 выкл")
+    section("разворот")
+    S.setNts = row("Отключить замедление на развороте", CONFIG.noTurnSlow, function(v)
+        CONFIG.noTurnSlow = v
+        status(v and "замедление на развороте отключено" or "замедление на развороте включено")
     end)
-    slider("Радиус", 1, 12, S.spinRadius, function(v) S.spinRadius = v end, 0.5, function(v) return string.format("%.1f", v) end)
-    slider("Скорость", 180, 1080, S.spinSpeed, function(v) S.spinSpeed = v end, 20)
-    S.setSpinDir = row("Против часовой", S.spinDir == -1, function(v)
-        S.spinDir = v and -1 or 1
-        status(v and "крутка влево" or "крутка вправо")
+    S.setNtsInstant = row("Мгновенный доворот", S.ntsInstant, function(v)
+        S.ntsInstant = v
+        status(v and "мгновенный доворот вкл" or "мгновенный доворот выкл")
     end, 26)
-    local spinBtn = button("Клавиша крутки: " .. S.spinKey.Name, function()
-        spinBtn.Text = "нажми клавишу..."
-        captureKey(function(k)
-            S.spinKey = k
-            spinBtn.Text = "Клавиша крутки: " .. k.Name
-            bindSpin()
-            status("крутка на " .. k.Name)
-        end)
+    S.ntsMulSet = slider("Компенсация скорости", 100, 170, math.floor(S.ntsMul * 100), function(v)
+        S.ntsMul = v / 100
+    end, 5, function(v) return tostring(v) .. "%" end)
+    button("Сбросить компенсацию", function()
+        S.ntsMul = 1
+        if S.ntsMulSet then S.ntsMulSet(100) end
+        status("компенсация сброшена")
     end)
 
     -- КАМЕРА
@@ -1633,10 +1581,9 @@ local function build()
 
     S.gui.Destroying:Connect(function()
         pcall(function() RunS:UnbindFromRenderStep("SVDEnforce") end)
-        pcall(function() RunS:UnbindFromRenderStep("SVDSpin") end)
+        pcall(function() RunS:UnbindFromRenderStep("SVDNts") end)
         pcall(function() CAS:UnbindAction("SVDMenu") end)
         pcall(function() CAS:UnbindAction("SVDCam") end)
-        pcall(function() CAS:UnbindAction("SVDSpin") end)
         if S.partsFolder then
             for _, o in ipairs(S.partsFolder:GetChildren()) do pcall(function() o:Destroy() end) end
         end
