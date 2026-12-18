@@ -83,18 +83,7 @@ local WARN  = Color3.fromRGB(198, 162, 108)
 
 local CONFIG = { headless = false, korblox = false, force = false, esp = false, espNpc = false }
 
-local DASH = { dist = 10, cool = 0.9, mul = 1.9 }
-
-local MODES = { "tp", "tpburst", "cframe", "velocity", "walkspeed", "anchor", "hybrid" }
-local MODE_LABEL = {
-    tp = "Телепорт",
-    tpburst = "ТП + импульс",
-    cframe = "CFrame шаг",
-    velocity = "Импульс",
-    walkspeed = "Скорость",
-    anchor = "Якорь",
-    hybrid = "Гибрид",
-}
+local TP = { dist = 6, cool = 0.6 }
 
 local KILLER_WORDS = { "killer", "murder", "monster", "maniac", "hunter", "boss", "entity",
                        "stalker", "slasher", "nemesis", "beast", "enemy", "zombie" }
@@ -108,10 +97,8 @@ local S = {
     savedMesh = setmetatable({}, { __mode = "k" }), watched = setmetatable({}, { __mode = "k" }),
     enfAcc = 0, bound = false,
 
-    dashOn = false, dashKey = Enum.KeyCode.Q, dashMode = 1, modeFails = 0,
-    dashCd = 0, dashActive = false, dashT = 0, dashDur = 0.2, dashDir = nil, dashTarget = nil,
-    dashBase = 16, dashPeakNow = 18, dashDistNow = 0, dashStartPos = nil,
-    dashSavedAuto = true, dashCapturing = false, diagRunning = false,
+    tpOn = false, tpKey = Enum.KeyCode.Q, tpCd = 0, tpActive = false, tpT = 0, tpTarget = nil,
+    tpCapturing = false,
 
     healOn = false, healKey = Enum.KeyCode.H, healCd = 0, hpHoldUntil = 0,
     healGuardUntil = 0, healGuardTarget = 0, healInjured = 50,
@@ -134,8 +121,8 @@ local S = {
 
     gui = nil, shell = nil, panel = nil, pages = {}, tabBtns = {}, activeTab = nil, pageTitle = nil,
     statusLabel = nil, statusToken = 0, open = false,
-    setHeadless = nil, setKor = nil, setForce = nil, setDash = nil, setThird = nil,
-    setBoost = nil, setProtect = nil, setHoldHp = nil, setHeal = nil, setEsp = nil, setEspNpc = nil, setMode = nil,
+    setHeadless = nil, setKor = nil, setForce = nil, setTp = nil, setThird = nil,
+    setBoost = nil, setProtect = nil, setHoldHp = nil, setHeal = nil, setEsp = nil, setEspNpc = nil,
 }
 
 local HAZ = { "kill","damage","dmg","hurt","lava","spike","saw","trap","hazard","death","die",
@@ -527,7 +514,7 @@ local function cleanupParts(list)
     end
 end
 
--- ================= дэш =================
+-- ================= телепорт вперёд =================
 local function speedHum()
     local char = LP.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -543,7 +530,7 @@ local function playerMoving()
         or UIS:IsKeyDown(Enum.KeyCode.ButtonL2) or UIS:IsKeyDown(Enum.KeyCode.ButtonR2)
 end
 
-local function dashDir()
+local function moveDir()
     local char = LP.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
     if not hum then return nil end
@@ -565,9 +552,9 @@ local function rayParams()
     return p
 end
 
-local function dashClamp(root, dir, dist)
-    local hit = WS:Raycast(root.Position, dir * (dist + 1.5), rayParams())
-    if hit then return math.clamp((hit.Position - root.Position).Magnitude - 0.8, 1, dist) end
+local function clampDist(root, dir, dist)
+    local hit = WS:Raycast(root.Position, dir * (dist + 1), rayParams())
+    if hit then return math.clamp((hit.Position - root.Position).Magnitude - 0.9, 0.5, dist) end
     return dist
 end
 
@@ -577,315 +564,78 @@ local function groundY(root, pos)
     return nil
 end
 
-local function smoothStep(p)
-    if p <= 0 then return 0 end
-    if p >= 1 then return 1 end
-    return p * p * (3 - 2 * p)
-end
-
-local function dashPeak(base)
-    local p = base * DASH.mul
-    if p < base + 5 then p = base + 5 end
-    if p > 90 then p = 90 end
-    return p
-end
-
-local function dampVelocity(root)
-    if not root then return end
-    task.spawn(function()
-        for i = 1, 6 do
-            if not root.Parent then return end
-            local v = root.AssemblyLinearVelocity
-            pcall(function()
-                root.AssemblyLinearVelocity = Vector3.new(v.X * 0.5, v.Y, v.Z * 0.5)
-            end)
-            task.wait(0.02)
-        end
-    end)
-end
-
-local function calibrate()
-    local startPos = S.dashStartPos
-    local want = S.dashDistNow or 0
-    S.dashStartPos = nil
-    if not startPos or want < 3 then return end
-    task.delay(0.36, function()
-        if playerMoving() then return end
-        local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
-        local root = hum and hum.RootPart
-        if not root then return end
-        local d = root.Position - startPos
-        local got = Vector3.new(d.X, 0, d.Z).Magnitude
-
-        if got < want * 0.55 then
-            S.modeFails = (S.modeFails or 0) + 1
-            if S.modeFails >= 2 then
-                S.modeFails = 0
-                S.dashMode = (S.dashMode % #MODES) + 1
-                if S.setMode then S.setMode(S.dashMode) end
-                status("возврат: режим -> " .. MODE_LABEL[MODES[S.dashMode]], WARN)
-            else
-                DASH.mul = math.max(1.15, DASH.mul * 0.85)
-                status(string.format("возврат: сила x%.2f", DASH.mul), WARN)
-            end
-        else
-            S.modeFails = 0
-            if got > want * 0.9 and DASH.mul < 3.4 then
-                DASH.mul = math.min(3.4, DASH.mul + 0.05)
-            end
-        end
-    end)
-end
-
-local function endDash()
-    S.dashActive = false
-    S.dashTarget = nil
+local function endTp()
+    S.tpActive = false
+    S.tpTarget = nil
     local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
-    if not hum then return end
-    local root = hum.RootPart
-    pcall(function() hum.WalkSpeed = S.dashBase or 16 end)
-    pcall(function() hum.AutoRotate = S.dashSavedAuto ~= false end)
-    if root then
-        if root.Anchored then
-            pcall(function() root.Anchored = false end)
-            pcall(function() hum:ChangeState(Enum.HumanoidStateType.Running) end)
-        end
-        dampVelocity(root)
+    if hum and not playerMoving() then
+        pcall(function() hum:Move(Vector3.zero, false) end)
     end
-    if not playerMoving() then
-        task.delay(0.05, function()
-            local h = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
-            if h and not S.dashActive then pcall(function() h:Move(Vector3.zero, false) end) end
-        end)
-    end
-    calibrate()
 end
 
-local function doDash()
-    if not S.dashOn or S.dashActive or S.dashCapturing then return end
-    if os.clock() < S.dashCd then return end
+local function doTp()
+    if not S.tpOn or S.tpActive or S.tpCapturing then return end
+    if os.clock() < S.tpCd then return end
     local hum, root = speedHum()
     if not hum or not root then return end
-    if hum.FloorMaterial == Enum.Material.Air then status("дэш только с земли", WARN) return end
-    local dir = dashDir()
+    if hum.FloorMaterial == Enum.Material.Air then status("тп только с земли", WARN) return end
+    local dir = moveDir()
     if not dir then return end
-    local dist = dashClamp(root, dir, DASH.dist)
-    if dist < 1 then return end
+    local dist = clampDist(root, dir, TP.dist)
+    if dist < 0.5 then return end
 
-    local base = hum.WalkSpeed
-    if base < 1 then base = 16 end
-    local peak = dashPeak(base)
-    local mode = MODES[S.dashMode] or "tp"
+    local target = root.Position + dir * dist
+    local gy = groundY(root, target)
+    if gy then target = Vector3.new(target.X, gy, target.Z) end
 
-    S.dashBase = base
-    S.dashPeakNow = peak
-    S.dashDir = dir
-    S.dashDistNow = dist
-    S.dashStartPos = root.Position
-    S.dashT = 0
-    S.dashCd = os.clock() + DASH.cool
-    S.dashSavedAuto = hum.AutoRotate
-    S.dashActive = true
+    S.tpTarget = target
+    S.tpT = 0
+    S.tpActive = true
+    S.tpCd = os.clock() + TP.cool
 
-    pcall(function() hum.AutoRotate = true end)
-    pcall(function() hum:ChangeState(Enum.HumanoidStateType.Running) end)
-
-    if mode == "tp" or mode == "tpburst" then
-        local target = root.Position + dir * dist
-        local gy = groundY(root, target)
-        if gy then target = Vector3.new(target.X, gy, target.Z) end
-        S.dashTarget = target
-        S.dashDur = mode == "tp" and 0.26 or 0.2
-        pcall(function()
-            root.CFrame = CFrame.new(target) * (root.CFrame - root.CFrame.Position)
-            hum:Move(dir, false)
-            if mode == "tpburst" then root.AssemblyLinearVelocity = dir * peak end
-        end)
-    elseif mode == "cframe" then
-        S.dashDur = math.clamp(dist / ((base + peak) * 0.5), 0.24, 0.8)
-        pcall(function() hum.WalkSpeed = 0 end)
-        pcall(function() hum:Move(Vector3.zero, false) end)
-    elseif mode == "anchor" then
-        S.dashDur = math.clamp(dist / ((base + peak) * 0.5), 0.24, 0.8)
-        pcall(function() hum.WalkSpeed = 0 end)
-        pcall(function() root.Anchored = true end)
-    elseif mode == "velocity" then
-        S.dashDur = math.clamp(dist / ((base + peak) * 0.5), 0.24, 0.8)
-        pcall(function() root.AssemblyLinearVelocity = dir * peak end)
-    elseif mode == "hybrid" then
-        S.dashDur = math.clamp(dist / ((base + peak) * 0.5), 0.24, 0.8)
-        pcall(function()
-            root.AssemblyLinearVelocity = dir * peak
-            hum:Move(dir, false)
-        end)
-    else
-        S.dashDur = math.clamp(dist / ((base + peak) * 0.5), 0.24, 0.8)
-        pcall(function() hum:Move(dir, false) end)
-    end
+    pcall(function()
+        hum:ChangeState(Enum.HumanoidStateType.Running)
+        root.CFrame = CFrame.new(target) * (root.CFrame - root.CFrame.Position)
+        hum:Move(dir, false)
+    end)
 end
 
-local function dashStep(dt)
-    if not S.dashActive then return end
-    if not S.dashOn then endDash() return end
+local function tpStep(dt)
+    if not S.tpActive then return end
+    S.tpT = S.tpT + dt
     local hum, root = speedHum()
-    if not hum or not root then S.dashActive = false return end
-
-    S.dashT = S.dashT + dt
-    local dur = S.dashDur
-    if S.dashT >= dur then endDash() return end
-
-    local base = S.dashBase or 16
-    local peak = S.dashPeakNow or (base + 6)
-    local dir = S.dashDir
-    local mode = MODES[S.dashMode] or "tp"
-
-    if mode == "tp" or mode == "tpburst" then
-        if S.dashTarget then
-            pcall(function()
-                root.CFrame = CFrame.new(S.dashTarget) * (root.CFrame - root.CFrame.Position)
-            end)
-        end
-        pcall(function() hum:Move(dir, false) end)
-        if mode == "tpburst" then
-            pcall(function()
-                local v = root.AssemblyLinearVelocity
-                root.AssemblyLinearVelocity = Vector3.new(dir.X * peak, v.Y, dir.Z * peak)
-            end)
-        end
+    if not hum or not root or S.tpT >= 0.16 then
+        endTp()
         return
     end
-
-    local t = S.dashT
-    local accel = dur * 0.42
-    local decel = dur * 0.42
-
-    local prof
-    if t < accel then prof = smoothStep(t / accel)
-    elseif t > dur - decel then prof = smoothStep((dur - t) / decel)
-    else prof = 1 end
-
-    local speed = base + (peak - base) * prof
-
-    if mode == "cframe" or mode == "anchor" then
-        local delta = dir * (speed * dt)
+    if S.tpTarget then
         pcall(function()
-            root.CFrame = CFrame.new(root.Position + delta) * (root.CFrame - root.CFrame.Position)
-        end)
-    elseif mode == "velocity" then
-        pcall(function()
-            local v = root.AssemblyLinearVelocity
-            root.AssemblyLinearVelocity = Vector3.new(dir.X * speed, v.Y, dir.Z * speed)
-        end)
-    elseif mode == "hybrid" then
-        pcall(function()
-            hum.WalkSpeed = speed
-            hum:Move(dir, false)
-            local v = root.AssemblyLinearVelocity
-            root.AssemblyLinearVelocity = Vector3.new(dir.X * (speed - base), v.Y, dir.Z * (speed - base))
-        end)
-    else
-        pcall(function()
-            hum.WalkSpeed = speed
-            hum:Move(dir, false)
+            root.CFrame = CFrame.new(S.tpTarget) * (root.CFrame - root.CFrame.Position)
         end)
     end
 end
 
-local dashBound = pcall(function()
-    RunS:BindToRenderStep("SVDDash", Enum.RenderPriority.Last.Value - 2, dashStep)
+local tpBound = pcall(function()
+    RunS:BindToRenderStep("SVDTp", Enum.RenderPriority.Last.Value - 2, tpStep)
 end)
-if not dashBound then track(RunS.RenderStepped:Connect(dashStep)) end
+if not tpBound then track(RunS.RenderStepped:Connect(tpStep)) end
 
 local function captureKey(cb)
-    if S.dashCapturing then return end
-    S.dashCapturing = true
+    if S.tpCapturing then return end
+    S.tpCapturing = true
     local conn
     local function stop()
-        S.dashCapturing = false
+        S.tpCapturing = false
         if conn then pcall(function() conn:Disconnect() end) end
     end
     conn = UIS.InputBegan:Connect(function(input)
-        if not S.dashCapturing then return end
+        if not S.tpCapturing then return end
         if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
         if input.KeyCode == Enum.KeyCode.Unknown then return end
         stop()
         if input.KeyCode ~= Enum.KeyCode.Escape then cb(input.KeyCode) end
     end)
-    task.delay(6, function() if S.dashCapturing then stop() end end)
-end
-
--- ================= авто-подбор режима =================
-local function diagnose()
-    if S.diagRunning then status("подбор уже идёт") return end
-    local hum, root = speedHum()
-    if not hum or not root then status("нет персонажа") return end
-    S.diagRunning = true
-    status("авто-подбор, стой и не двигайся")
-
-    task.spawn(function()
-        print("[SVD] ===== АВТО-ПОДБОР РЕЖИМА ДЭША =====")
-        local wasOn = S.dashOn
-        S.dashOn = true
-        local savedMul = DASH.mul
-        DASH.mul = 2.0
-
-        local best, bestRatio = S.dashMode, -1
-
-        for i = 1, #MODES do
-            if playerMoving() then
-                status("отойди, ты двигаешься")
-                task.wait(0.8)
-            end
-            S.dashMode = i
-            if S.setMode then S.setMode(i) end
-            S.dashCd = 0
-            task.wait(0.15)
-
-            local h, r = speedHum()
-            if h and r and h.FloorMaterial ~= Enum.Material.Air then
-                local p0 = r.Position
-                doDash()
-                local t0 = os.clock()
-                while S.dashActive and os.clock() - t0 < 2 do task.wait(0.03) end
-                task.wait(0.4)
-                local rr = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
-                local got = 0
-                if rr then
-                    local d = rr.Position - p0
-                    got = Vector3.new(d.X, 0, d.Z).Magnitude
-                end
-                local ratio = got / math.max(DASH.dist, 1)
-                print(string.format("[SVD] %-12s %.1f / %d studs  (%.0f%%)", MODES[i], got, DASH.dist, ratio * 100))
-                if ratio > bestRatio then bestRatio, best = ratio, i end
-            else
-                print("[SVD] " .. MODES[i] .. ": нет опоры, пропуск")
-            end
-            task.wait(0.25)
-        end
-
-        S.dashMode = best
-        if S.setMode then S.setMode(best) end
-        DASH.mul = savedMul
-        if not wasOn then S.dashOn = false end
-
-        local msg
-        if bestRatio >= 0.85 then
-            msg = "режим " .. MODE_LABEL[MODES[best]] .. ": проходит"
-            DASH.mul = math.min(3.4, DASH.mul + 0.4)
-        elseif bestRatio >= 0.6 then
-            msg = "режим " .. MODE_LABEL[MODES[best]] .. ": частично"
-        elseif bestRatio >= 0.3 then
-            msg = "режим " .. MODE_LABEL[MODES[best]] .. ": слабо, снизь дистанцию"
-            DASH.mul = math.max(1.2, DASH.mul * 0.8)
-        else
-            msg = "все режимы режутся, дистанция 5-6"
-            DASH.dist = 6
-            DASH.mul = 1.3
-        end
-        print("[SVD] ИТОГ:", msg)
-        status(msg, bestRatio >= 0.6 and OK or WARN)
-        S.diagRunning = false
-    end)
+    task.delay(6, function() if S.tpCapturing then stop() end end)
 end
 
 -- ================= камера =================
@@ -1306,7 +1056,6 @@ local function rampHealth(hum, target)
     end)
 end
 
--- удержание результата, пока сервер не отстанет
 local function guardHealth(hum, target, dur)
     S.healGuardUntil = os.clock() + dur
     S.healGuardTarget = target
@@ -1424,7 +1173,7 @@ local function watchChar(char)
     S.watched[char] = true
     S.cmTries[char] = nil
     S.charMode[char] = nil
-    S.dashActive = false
+    S.tpActive = false
     enforce()
     for _, d in ipairs({ 0.2, 0.5, 0.9, 1.5, 2.5 }) do task.delay(d, enforce) end
 
@@ -1456,7 +1205,7 @@ local function watchChar(char)
             end
         end))
         track(hum.Died:Connect(function()
-            S.dashActive = false
+            S.tpActive = false
             for _, d in ipairs({ 0.3, 0.8 }) do task.delay(d, enforce) end
         end))
     end
@@ -1696,7 +1445,7 @@ local function bindAction(name, keyRef, handler)
         CAS:BindActionAtPriority(name, function(_, state, input)
             if state ~= Enum.UserInputState.Begin then return Enum.ContextActionResult.Pass end
             if UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
-            if S.dashCapturing then return Enum.ContextActionResult.Pass end
+            if S.tpCapturing then return Enum.ContextActionResult.Pass end
             if input.KeyCode ~= keyRef() then return Enum.ContextActionResult.Pass end
             handler()
             return Enum.ContextActionResult.Sink
@@ -1714,10 +1463,10 @@ local function bindCamKey()
     end)
 end
 
-local function bindDash()
-    pcall(function() CAS:UnbindAction("SVDDash") end)
-    if not S.dashOn then return end
-    bindAction("SVDDash", function() return S.dashKey end, function() doDash() end)
+local function bindTp()
+    pcall(function() CAS:UnbindAction("SVDTp") end)
+    if not S.tpOn then return end
+    bindAction("SVDTp", function() return S.tpKey end, function() doTp() end)
 end
 
 local function bindHeal()
@@ -2066,35 +1815,24 @@ local function build()
 
     -- ДВИЖЕНИЕ
     S.panel = S.pages.move
-    section("рывок")
-    S.setDash = row("Дэш", S.dashOn, function(v)
-        S.dashOn = v
-        if not v then endDash() end
-        bindDash()
-        status(v and "дэш вкл" or "дэш выкл")
+    section("телепорт вперёд")
+    S.setTp = row("ТП вперёд", S.tpOn, function(v)
+        S.tpOn = v
+        if not v then endTp() end
+        bindTp()
+        status(v and "тп вкл" or "тп выкл")
     end)
-    slider("Дистанция", 4, 24, DASH.dist, function(v) DASH.dist = v end, 1)
-    slider("Перезарядка", 0.2, 2, DASH.cool, function(v) DASH.cool = v end, 0.05, function(v) return string.format("%.2f", v) end)
-    local keyBtn = button("Клавиша дэша: " .. S.dashKey.Name, function()
+    slider("Дистанция", 2, 20, TP.dist, function(v) TP.dist = v end, 1)
+    slider("Перезарядка", 0.2, 2, TP.cool, function(v) TP.cool = v end, 0.05, function(v) return string.format("%.2f", v) end)
+    local keyBtn = button("Клавиша тп: " .. S.tpKey.Name, function()
         keyBtn.Text = "нажми клавишу..."
         captureKey(function(k)
-            S.dashKey = k
-            keyBtn.Text = "Клавиша дэша: " .. k.Name
-            bindDash()
-            status("дэш на " .. k.Name)
+            S.tpKey = k
+            keyBtn.Text = "Клавиша тп: " .. k.Name
+            bindTp()
+            status("тп на " .. k.Name)
         end)
     end)
-    local modeBtn
-    S.setMode = function(i)
-        S.dashMode = i
-        if modeBtn then modeBtn.Text = "Режим: " .. MODE_LABEL[MODES[i]] end
-    end
-    modeBtn = button("Режим: " .. MODE_LABEL[MODES[S.dashMode]], function()
-        S.setMode((S.dashMode % #MODES) + 1)
-        S.modeFails = 0
-        status("режим: " .. MODE_LABEL[MODES[S.dashMode]])
-    end)
-    button("Авто-подбор режима", function() diagnose() end, true)
 
     section("лечение")
     S.setHeal = row("Адреналин (лечение)", S.healOn, function(v)
@@ -2182,11 +1920,11 @@ local function build()
     button("Убрать всё", function()
         CONFIG.headless, CONFIG.korblox, CONFIG.force = false, false, false
         CONFIG.esp, CONFIG.espNpc = false, false
-        S.dashOn, S.protect, S.holdHp, S.healOn = false, false, false, false
+        S.tpOn, S.protect, S.holdHp, S.healOn = false, false, false, false
         if S.setHeadless then S.setHeadless(false) end
         if S.setKor then S.setKor(false) end
         if S.setForce then S.setForce(false) end
-        if S.setDash then S.setDash(false) end
+        if S.setTp then S.setTp(false) end
         if S.setEsp then S.setEsp(false) end
         if S.setEspNpc then S.setEspNpc(false) end
         if S.setHeal then S.setHeal(false) end
@@ -2195,6 +1933,7 @@ local function build()
         if S.setThird then S.setThird(false) end
         if S.setBoost then S.setBoost(false) end
         pcall(function() CAS:UnbindAction("SVDHeal") end)
+        pcall(function() CAS:UnbindAction("SVDTp") end)
         syncFps()
         pcall(clearHazards)
         local list = targets()
@@ -2205,7 +1944,6 @@ local function build()
         pcall(clearEsp)
         pcall(applySky, "off")
         S.fovTarget = 70
-        DASH.mul = 1.9
         pcall(applyFov)
         status("всё выключено", OK)
     end, true)
@@ -2233,10 +1971,10 @@ local function build()
 
     S.gui.Destroying:Connect(function()
         pcall(function() RunS:UnbindFromRenderStep("SVDEnforce") end)
-        pcall(function() RunS:UnbindFromRenderStep("SVDDash") end)
+        pcall(function() RunS:UnbindFromRenderStep("SVDTp") end)
         pcall(function() CAS:UnbindAction("SVDMenu") end)
         pcall(function() CAS:UnbindAction("SVDCam") end)
-        pcall(function() CAS:UnbindAction("SVDDash") end)
+        pcall(function() CAS:UnbindAction("SVDTp") end)
         pcall(function() CAS:UnbindAction("SVDHeal") end)
         if S.partsFolder then
             for _, o in ipairs(S.partsFolder:GetChildren()) do pcall(function() o:Destroy() end) end
