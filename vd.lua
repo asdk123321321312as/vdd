@@ -100,13 +100,13 @@ local S = {
     savedMesh = setmetatable({}, { __mode = "k" }), watched = setmetatable({}, { __mode = "k" }),
     enfAcc = 0, bound = false, unlocked = false,
 
-    menuKey = Enum.KeyCode.Z, camKey = Enum.KeyCode.X, capturing = false,
+    menuKey = Enum.KeyCode.Z, camKey = Enum.KeyCode.X,
 
     espColor = Color3.fromRGB(150, 180, 205), espFill = 0.55,
     npcColor = Color3.fromRGB(235, 85, 85),
     killerSet = setmetatable({}, { __mode = "k" }), killerAt = 0,
 
-    noTurnSlow = false, ntsInstant = false, ntsMul = 1, ntsMulSet = nil,
+    ntsInstant = false, ntsMul = 1, ntsMulSet = nil,
     spdMul = 1.15, wsBase = nil, wsWritten = nil,
     lastPos = nil, lastT = 0, snapCount = 0, snapAt = 0,
 
@@ -150,7 +150,6 @@ local function stealthGui(g)
     return pcall(function() g.Parent = game:GetService("CoreGui") end)
 end
 
--- ================= поиск целей =================
 local function addModel(list, seen, m)
     if not m or seen[m] or not m:IsA("Model") then return end
     if not m:FindFirstChildOfClass("Humanoid") or not m:FindFirstChild("Head") then return end
@@ -232,7 +231,6 @@ local function myChar()
     return nil
 end
 
--- ================= прозрачность =================
 local function hookPart(p)
     if S.hooked[p] then return end
     S.hooked[p] = true
@@ -258,7 +256,6 @@ local function setHidden(inst, on)
     end
 end
 
--- ================= голова =================
 local function headParts(char)
     local head = char:FindFirstChild("Head")
     if not head then return {} end
@@ -297,7 +294,6 @@ local function applyHeadless(char, on)
     end
 end
 
--- ================= ESP =================
 local function applyEsp(obj, on, color)
     if not obj then return end
     local hl = obj:FindFirstChild("SVDESP")
@@ -338,7 +334,6 @@ local function refreshEsp()
     end
 end
 
--- ================= папка =================
 local function getFolder()
     if S.partsFolder and S.partsFolder.Parent then return S.partsFolder end
     local f = WS:FindFirstChild("SVDParts")
@@ -349,7 +344,6 @@ local function getFolder()
     return f
 end
 
--- ================= коробокс =================
 local LEG_MESH = 101851696
 local LEG_TEX  = 101851254
 
@@ -498,7 +492,6 @@ local function cleanupParts(list)
     end
 end
 
--- ================= разворот и скорость =================
 local function moveHum()
     local char = LP.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -599,7 +592,6 @@ local driveBound = pcall(function()
 end)
 if not driveBound then track(RunS.RenderStepped:Connect(driveStep)) end
 
--- ================= камера =================
 local function applyFov()
     local cam = WS.CurrentCamera
     if not cam then return end
@@ -647,7 +639,6 @@ local function applyThird(on)
     S.third = on
 end
 
--- ================= небо =================
 local NIGHT = {
     Bk = "rbxassetid://159454299", Dn = "rbxassetid://159454296",
     Ft = "rbxassetid://159454293", Lf = "rbxassetid://159454290",
@@ -731,7 +722,6 @@ track(Lighting.ChildAdded:Connect(function(d)
     end
 end))
 
--- ================= FPS =================
 local function isEmitter(d)
     return d:IsA("ParticleEmitter") or d:IsA("Beam") or d:IsA("Trail") or d:IsA("Smoke") or d:IsA("Fire") or d:IsA("Sparkles")
 end
@@ -887,7 +877,6 @@ task.spawn(function()
     end
 end)
 
--- ================= olddbd: свет =================
 local OLD_LIGHT = {
     ambient = Color3.fromRGB(58, 62, 72),
     outdoor = Color3.fromRGB(70, 76, 88),
@@ -939,7 +928,6 @@ local function applyOldLight(on)
     end
 end
 
--- ================= фиксация =================
 local function enforce()
     if not S.unlocked then return end
     if not S.partsFolder or not S.partsFolder.Parent then pcall(getFolder) end
@@ -1040,9 +1028,7 @@ task.spawn(function()
     end
 end)
 
--- ================= UI =================
 local function tw(o, t, p) TweenS:Create(o, TweenInfo.new(t), p):Play() end
-local function twe(o, t, p, s, d) TweenS:Create(o, TweenInfo.new(t, s or Enum.EasingStyle.Quad, d or Enum.EasingDirection.Out), p):Play() end
 
 status = function(text, color)
     if not S.statusLabel then return end
@@ -1254,14 +1240,12 @@ local function setTab(id)
     end
 end
 
--- ================= бинды =================
 local function bindAction(name, keyRef, handler)
     pcall(function() CAS:UnbindAction(name) end)
     pcall(function()
         CAS:BindActionAtPriority(name, function(_, state, input)
             if state ~= Enum.UserInputState.Begin then return Enum.ContextActionResult.Pass end
             if UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
-            if S.capturing then return Enum.ContextActionResult.Pass end
             if input.KeyCode ~= keyRef() then return Enum.ContextActionResult.Pass end
             handler()
             return Enum.ContextActionResult.Sink
@@ -1277,24 +1261,6 @@ local function bindCamKey()
     bindAction("SVDCam", function() return S.camKey end, function()
         if S.setThird then S.setThird(not S.third) else applyThird(not S.third) end
     end)
-end
-
-local function captureKey(cb)
-    if S.capturing then return end
-    S.capturing = true
-    local conn
-    local function stop()
-        S.capturing = false
-        if conn then pcall(function() conn:Disconnect() end) end
-    end
-    conn = UIS.InputBegan:Connect(function(input)
-        if not S.capturing then return end
-        if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
-        if input.KeyCode == Enum.KeyCode.Unknown then return end
-        stop()
-        if input.KeyCode ~= Enum.KeyCode.Escape then cb(input.KeyCode) end
-    end)
-    task.delay(6, function() if S.capturing then stop() end end)
 end
 
 local function build()
@@ -1476,7 +1442,6 @@ local function build()
     S.statusLabel.TextTransparency = 1
     S.statusLabel.Parent = foot
 
-    -- ВНЕШКА
     S.panel = S.pages.look
     section("внешка")
     S.setHeadless = row("Headless", CONFIG.headless, function(v)
@@ -1609,7 +1574,6 @@ local function build()
         b.MouseLeave:Connect(function() bs.Color = LINE end)
     end
 
-    -- НЕБО
     S.panel = S.pages.sky
     section("небо")
     local skyGrid = Instance.new("Frame")
@@ -1641,7 +1605,6 @@ local function build()
         b.MouseLeave:Connect(function() tw(b, 0.12, { BackgroundColor3 = CARD, TextColor3 = TXT }) end)
     end
 
-    -- МУВМЕНТ
     S.panel = S.pages.move
     section("скорость")
     S.setSpeedUp = row("Подкрутка скорости", CONFIG.speedUp, function(v)
@@ -1672,7 +1635,6 @@ local function build()
         status(v and "мгновенный доворот вкл" or "мгновенный доворот выкл")
     end, 26)
 
-    -- КАМЕРА
     S.panel = S.pages.cam
     section("камера")
     slider("FOV", 40, 120, S.fovTarget, function(v) S.fovTarget = v applyFov() end, 1)
@@ -1682,7 +1644,6 @@ local function build()
         status(v and "камера: третье лицо" or "камера: обычная")
     end)
 
-    -- FPS
     S.panel = S.pages.fps
     section("fps boost")
     S.setBoost = row("Boost (ультра)", S.boost, function(v)
@@ -1701,7 +1662,6 @@ local function build()
         status("boost переприменён")
     end)
 
-    -- OLDDBD
     S.panel = S.pages.old
     section("свет 2018")
     S.setOldLight = row("Старый свет", CONFIG.oldLight, function(v)
@@ -1745,7 +1705,6 @@ local function build()
     end)
 end
 
--- ================= пароль =================
 local function showLock()
     local g = Instance.new("ScreenGui")
     g.Name = "SleepVDLock"
@@ -1829,7 +1788,7 @@ local function showLock()
     go.MouseLeave:Connect(function() tw(go, 0.12, { BackgroundColor3 = ACC }) end)
 
     local busy = false
-    local function try()
+    local function submit()
         if busy then return end
         local val = (box.Text or ""):gsub("%s", "")
         if val == PASSWORD then
@@ -1852,8 +1811,8 @@ local function showLock()
         end
     end
 
-    go.MouseButton1Click:Connect(try)
-    box.FocusLost:Connect(function(enter) if enter then try() end end)
+    go.MouseButton1Click:Connect(submit)
+    box.FocusLost:Connect(function(enter) if enter then submit() end end)
     task.delay(0.15, function() pcall(function() box:CaptureFocus() end) end)
 end
 
@@ -1872,4 +1831,14 @@ if okBuild then
         bindMenu()
         bindCamKey()
     end
+end
+
+end, function(e)
+    local tb = ""
+    if debug and debug.traceback then pcall(function() tb = "\n" .. tostring(debug.traceback("", 2)) end) end
+    return tostring(e) .. tb
+end)
+
+if not okTop then
+    showFatal(errTop)
 end
