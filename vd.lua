@@ -104,12 +104,12 @@ local S = {
 
     espColor = Color3.fromRGB(150, 180, 205), espFill = 0.55,
     npcColor = Color3.fromRGB(235, 85, 85),
-    killerSet = setmetatable({}, { __mode = "k" }), killerAt = 0,
+    killerSet = setmetatable({}, { __mode = "k" }), killerAt = 0, markAt = 0,
 
     ntsInstant = false, ntsMul = 1, ntsMulSet = nil,
     spdMul = 1.12, spdSet = nil,
     eff = 1, autoDrop = 0, lastDrop = 0,
-    pulseT = 0, pulseOnT = 0.45, pulseOffT = 0.35,
+    catchMul = 0, catchUntil = 0,
     lastPos = nil, lastT = 0, snapAt = 0, snapTotal = 0, holdUntil = 0,
     measAcc = 0, measT = 0, meterLabel = nil,
 
@@ -131,6 +131,8 @@ local S = {
     setHeadless = nil, setKor = nil, setForce = nil, setThird = nil, setBoost = nil,
     setEsp = nil, setEspKiller = nil, setNts = nil, setNtsInstant = nil,
     setSpeedUp = nil, setOldLight = nil,
+
+    markNearest = nil,
 }
 
 local TABS = {
@@ -339,6 +341,47 @@ local function refreshEsp()
     end
 end
 
+S.markNearest = function()
+    local now = os.clock()
+    if now - S.markAt < 0.2 then return end
+    S.markAt = now
+    local char = LP.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+
+    local best, bd = nil, 250
+    local seen = {}
+
+    local function consider(m)
+        if not m or seen[m] then return end
+        seen[m] = true
+        if m == char or isPlayerChar(m) then return end
+        local hum = m:FindFirstChildOfClass("Humanoid")
+        if not hum or hum.Health <= 0 then return end
+        local r = m:FindFirstChild("HumanoidRootPart") or m:FindFirstChild("Head")
+        if not r or not r:IsA("BasePart") then return end
+        local d = (r.Position - root.Position).Magnitude
+        if d < bd then bd, best = d, m end
+    end
+
+    for _, m in ipairs(WS:GetChildren()) do
+        if m:IsA("Model") then consider(m)
+        elseif m:IsA("Folder") or m:IsA("Model") then
+            for _, c in ipairs(m:GetChildren()) do if c:IsA("Model") then consider(c) end end
+        end
+    end
+
+    if best then
+        S.killerSet[best] = true
+        CONFIG.espKiller = true
+        if S.setEspKiller then S.setEspKiller(true) else refreshEsp() end
+        refreshEsp()
+        status("помечен: " .. best.Name .. string.format(" (%.0f studs)", bd), OK)
+    else
+        status("рядом никого", WARN)
+    end
+end
+
 local function getFolder()
     if S.partsFolder and S.partsFolder.Parent then return S.partsFolder end
     local f = WS:FindFirstChild("SVDParts")
@@ -515,18 +558,16 @@ local function snapDetect(root)
     if not CONFIG.speedUp then return end
     local now = os.clock()
     local p = root.Position
-    if S.lastPos and now - S.lastT > 0.0005 then
+    if S.lastPos and now - S.lastT > 0.0005 and now > S.holdUntil then
         local moved = Vector3.new(p.X - S.lastPos.X, 0, p.Z - S.lastPos.Z)
         local v = root.AssemblyLinearVelocity
         local vel = Vector3.new(v.X, 0, v.Z)
-        if moved.Magnitude > 0.08 and vel.Magnitude > 2 then
-            if moved.Unit:Dot(vel.Unit) < -0.5 then
-                S.autoDrop = math.min(S.autoDrop + 0.03, 0.35)
-                S.lastDrop = now
-                S.holdUntil = now + 0.5
-                S.snapTotal = S.snapTotal + 1
-                S.snapAt = now
-            end
+        if moved.Magnitude > 0.08 and vel.Magnitude > 2 and moved.Unit:Dot(vel.Unit) < -0.5 then
+            S.snapTotal = S.snapTotal + 1
+            S.snapAt = now
+            S.holdUntil = now + 0.12
+            S.catchUntil = now + 0.45
+            S.catchMul = math.min(S.catchMul + 0.07, 0.45)
         end
     end
     S.lastPos = p
@@ -537,7 +578,8 @@ local function setSpeedUp(on)
     CONFIG.speedUp = on
     S.eff = 1
     S.autoDrop = 0
-    S.pulseT = 0
+    S.catchMul = 0
+    S.catchUntil = 0
     S.holdUntil = 0
     S.snapTotal = 0
     S.lastPos = nil
@@ -555,49 +597,41 @@ local function driveStep(dt)
     end
     pcall(snapDetect, root)
 
+    local now = os.clock()
+
     if CONFIG.speedUp then
-        local now = os.clock()
-
-        if now - S.lastDrop > 1 then
-            S.autoDrop = math.max(0, S.autoDrop - 0.012 * (now - S.lastDrop))
-            S.lastDrop = now
+        if S.catchUntil <= now and S.catchMul > 0 then
+            S.catchMul = math.max(0, S.catchMul - 0.35 * dt)
         end
-
-        local goal = math.max(1, S.spdMul - S.autoDrop)
-        if S.eff < goal then
-            S.eff = math.min(goal, S.eff + 1.2 * dt)
+        if hum.MoveDirection.Magnitude > 0.05 then
+            local goal = S.spdMul + S.catchMul
+            local rate = math.max(1.4, (goal - 1) * 6)
+            if S.eff < goal then
+                S.eff = math.min(goal, S.eff + rate * dt)
+            elseif S.eff > goal + 0.02 then
+                S.eff = math.max(goal, S.eff - rate * 1.6 * dt)
+            else
+                S.eff = goal
+            end
         else
-            S.eff = goal
-        end
-
-        S.pulseT = S.pulseT + dt
-        if S.pulseT > S.pulseOnT + S.pulseOffT then S.pulseT = 0 end
-
-        local eff = S.eff
-        if now < S.holdUntil or S.pulseT > S.pulseOnT then eff = 1 end
-
-        local md = hum.MoveDirection
-        if md.Magnitude > 0.05 and eff > 1.001 then
-            local dir = md.Unit
-            local extra = hum.WalkSpeed * (eff - 1)
-            local vs = hum.WalkSpeed + extra * 0.6
-            pcall(function() root.CFrame = root.CFrame + dir * (extra * 0.4 * dt) end)
-            local v = root.AssemblyLinearVelocity
-            pcall(function()
-                root.AssemblyLinearVelocity = Vector3.new(dir.X * vs, v.Y, dir.Z * vs)
-            end)
+            S.eff = 1
+            S.catchMul = 0
         end
     end
 
-    if not CONFIG.noTurnSlow then return end
     local md = hum.MoveDirection
     if md.Magnitude < 0.05 then return end
     local dir = md.Unit
-    local spd = hum.WalkSpeed * S.ntsMul
-    if S.ntsInstant and hum.AutoRotate then
+    local mul = 1
+    if CONFIG.speedUp then mul = math.max(mul, S.eff) end
+    if CONFIG.noTurnSlow then mul = math.max(mul, S.ntsMul) end
+    if not CONFIG.noTurnSlow and mul <= 1.001 then return end
+
+    if CONFIG.noTurnSlow and S.ntsInstant and hum.AutoRotate then
         local p = root.Position
         pcall(function() root.CFrame = CFrame.lookAt(p, p + dir) end)
     end
+    local spd = hum.WalkSpeed * mul
     local v = root.AssemblyLinearVelocity
     pcall(function()
         root.AssemblyLinearVelocity = Vector3.new(dir.X * spd, v.Y, dir.Z * spd)
@@ -608,6 +642,21 @@ local driveBound = pcall(function()
     RunS:BindToRenderStep("SVDDrive", Enum.RenderPriority.Last.Value - 2, driveStep)
 end)
 if not driveBound then track(RunS.RenderStepped:Connect(driveStep)) end
+
+track(RunS.Heartbeat:Connect(function()
+    if not S.unlocked or not CONFIG.speedUp then return end
+    if S.eff <= 1.001 then return end
+    local hum, root = moveHum()
+    if not hum or not root then return end
+    local md = hum.MoveDirection
+    if md.Magnitude < 0.05 then return end
+    local dir = md.Unit
+    local spd = hum.WalkSpeed * S.eff
+    local v = root.AssemblyLinearVelocity
+    pcall(function()
+        root.AssemblyLinearVelocity = Vector3.new(dir.X * spd, v.Y, dir.Z * spd)
+    end)
+end))
 
 local function applyFov()
     local cam = WS.CurrentCamera
@@ -1022,6 +1071,8 @@ local function watchChar(char)
     S.charMode[char] = nil
     S.lastPos = nil
     S.holdUntil = 0
+    S.catchUntil = 0
+    S.catchMul = 0
     S.eff = 1
     enforce()
     for _, d in ipairs({ 0.2, 0.5, 0.9, 1.5, 2.5 }) do task.delay(d, enforce) end
@@ -1046,6 +1097,7 @@ local function watchChar(char)
         track(hum.Died:Connect(function()
             S.lastPos = nil
             S.eff = 1
+            S.catchMul = 0
             for _, d in ipairs({ 0.3, 0.8 }) do task.delay(d, enforce) end
         end))
     end
@@ -1072,8 +1124,8 @@ task.spawn(function()
                 local m = 0
                 if S.measT > 0 then m = S.measAcc / S.measT end
                 S.measAcc, S.measT = 0, 0
-                S.meterLabel.Text = string.format("факт %.1f st/s · потолок %d%% · откатов %d",
-                    m, math.floor((S.spdMul - S.autoDrop) * 100), S.snapTotal)
+                S.meterLabel.Text = string.format("факт %.1f st/s · цель %d%% · догон +%d%% · откатов %d",
+                    m, math.floor(S.spdMul * 100), math.floor(S.catchMul * 100), S.snapTotal)
             else
                 S.meterLabel.Text = "выкл"
             end
@@ -1196,6 +1248,19 @@ local function button(text, cb, highlight)
     return l
 end
 
+local function hint(text)
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.new(1, -16, 0, 12)
+    l.BackgroundTransparency = 1
+    l.Font = Enum.Font.Gotham
+    l.TextSize = 9
+    l.TextColor3 = SUB
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.Text = text
+    l.Parent = S.panel
+    return l
+end
+
 local function slider(text, min, max, default, cb, step, fmt)
     local r = card(38)
     local l = Instance.new("TextLabel")
@@ -1314,6 +1379,15 @@ local function bindCamKey()
     bindAction("SVDCam", function() return S.camKey end, function()
         if S.setThird then S.setThird(not S.third) else applyThird(not S.third) end
     end)
+end
+
+local function bindMarkKey()
+    track(UIS.InputBegan:Connect(function(input, gp)
+        if gp then return end
+        if input.UserInputType ~= Enum.UserInputType.MouseButton4 then return end
+        if UIS:GetFocusedTextBox() then return end
+        if S.markNearest then S.markNearest() end
+    end))
 end
 
 local function build()
@@ -1572,25 +1646,10 @@ local function build()
         status(v and "esp киллера вкл" or "esp киллера выкл")
     end)
     button("Пометить киллера (ближайший)", function()
-        local root = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
-        if not root then return end
-        local best, bd = nil, 1e9
-        for _, d in ipairs(WS:GetDescendants()) do
-            if d:IsA("Model") and d ~= LP.Character and d:FindFirstChildOfClass("Humanoid") and d:FindFirstChild("HumanoidRootPart") then
-                local dist = (d.HumanoidRootPart.Position - root.Position).Magnitude
-                if dist < bd then bd, best = dist, d end
-            end
-        end
-        if best then
-            S.killerSet[best] = true
-            CONFIG.espKiller = true
-            if S.setEspKiller then S.setEspKiller(true) else refreshEsp() end
-            refreshEsp()
-            status("помечен: " .. best.Name .. string.format(" (%.0f studs)", bd), OK)
-        else
-            status("рядом никого", WARN)
-        end
+        if S.markNearest then S.markNearest() end
     end)
+    hint("горячая клавиша: боковая кнопка мыши 4")
+
     local npcWrap = Instance.new("Frame")
     npcWrap.Size = UDim2.new(1, -16, 0, 26)
     npcWrap.BackgroundTransparency = 1
@@ -1664,7 +1723,7 @@ local function build()
         setSpeedUp(v)
         status(v and "подкрутка скорости вкл" or "подкрутка скорости выкл")
     end)
-    S.spdSet = slider("Множитель", 105, 150, math.floor(S.spdMul * 100), function(v)
+    S.spdSet = slider("Множитель", 105, 160, math.floor(S.spdMul * 100), function(v)
         S.spdMul = v / 100
     end, 5, function(v) return tostring(v) .. "%" end)
 
@@ -1679,10 +1738,12 @@ local function build()
     S.meterLabel.Parent = S.panel
 
     button("Сбросить множитель", function()
-        S.spdMul = 1
+        S.spdMul = 1.12
         S.autoDrop = 0
+        S.catchMul = 0
+        S.catchUntil = 0
         S.snapTotal = 0
-        if S.spdSet then S.spdSet(100) end
+        if S.spdSet then S.spdSet(112) end
         status("множитель сброшен")
     end)
 
@@ -1883,6 +1944,7 @@ local function showLock()
                 setOpen(true)
                 bindMenu()
                 bindCamKey()
+                bindMarkKey()
                 for _, d in ipairs({ 0.05, 0.3, 0.8 }) do task.delay(d, enforce) end
             end)
         else
@@ -1912,6 +1974,7 @@ if okBuild then
         S.unlocked = true
         bindMenu()
         bindCamKey()
+        bindMarkKey()
     end
 end
 
