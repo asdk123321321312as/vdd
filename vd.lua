@@ -1,4 +1,4 @@
-print("[SVD] старт") -- фывфывфыывфывф
+print("[SVD] старт")
 
 local function showFatal(msg)
     pcall(function() warn("[SVD] " .. tostring(msg)) end)
@@ -83,28 +83,12 @@ local WARN  = Color3.fromRGB(198, 162, 108)
 
 local CONFIG = {
     headless = false, korblox = false, force = false,
-    esp = false, espKiller = false, noTurnSlow = false,
-    curveOn = false, oldLight = false, oldSounds = false, oldItems = false, oldFlash = false,
+    esp = false, espKiller = false, noTurnSlow = false, speedUp = false,
+    oldLight = false,
 }
 
 local KILLER_WORDS = { "killer", "murder", "monster", "maniac", "hunter", "boss", "entity",
                        "stalker", "slasher", "nemesis", "beast" }
-
-local ITEM_WORDS = { "flashlight", "фонар", "med", "kit", "key", "toolbox", "map",
-                     "item", "tool", "battery", "beacon", "toolbox" }
-
--- замени ID на свои, если не подходят
-local OLD_SOUND_IDS = {
-    step = "rbxassetid://9118823103",
-    footstep = "rbxassetid://9118823103",
-    flashlight = "rbxassetid://131961136",
-    click = "rbxassetid://131961136",
-    heartbeat = "rbxassetid://9118823103",
-    chase = "rbxassetid://131961136",
-    hook = "rbxassetid://131961136",
-    gen = "rbxassetid://131961136",
-    item = "rbxassetid://131961136",
-}
 
 local status
 
@@ -122,9 +106,9 @@ local S = {
     killerSet = setmetatable({}, { __mode = "k" }), killerAt = 0,
 
     noTurnSlow = false, ntsInstant = false, ntsMul = 1, ntsMulSet = nil,
-    curveR = 10, curveDir = 1, curveActive = false, curveCenter = nil, curveAngle = 0,
+    spdMul = 1.15, wsBase = nil, wsWritten = nil,
 
-    flashB = 8, sndSaved = {}, itemSaved = {}, oldSaved = nil,
+    oldSaved = nil,
 
     fovTarget = 70, fovWriting = false,
     third = false, camMode = nil, camMin = nil, camMax = nil,
@@ -140,8 +124,7 @@ local S = {
     statusLabel = nil, statusToken = 0, open = false,
     setHeadless = nil, setKor = nil, setForce = nil, setThird = nil, setBoost = nil,
     setEsp = nil, setEspKiller = nil, setNts = nil, setNtsInstant = nil,
-    setCurve = nil, curveRSet = nil, setOldLight = nil, setOldSounds = nil,
-    setOldItems = nil, setOldFlash = nil, flashBSet = nil,
+    setSpeedUp = nil, spdSet = nil, setOldLight = nil,
 }
 
 local TABS = {
@@ -513,7 +496,7 @@ local function cleanupParts(list)
     end
 end
 
--- ================= разворот и круг =================
+-- ================= разворот и скорость =================
 local function moveHum()
     local char = LP.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -528,62 +511,44 @@ local function moveHum()
     return hum, root
 end
 
-local function pivotPos(myPos)
-    local best, bd = nil, 45
-    local function consider(pos)
-        local d = (pos - myPos).Magnitude
-        if d > 2 and d < bd then bd, best = d, pos end
+local function speedStep(hum)
+    if not CONFIG.speedUp then return end
+    local cur = hum.WalkSpeed
+    if S.wsWritten and math.abs(cur - S.wsWritten) > 0.01 then
+        S.wsBase = cur
     end
-    for _, m in ipairs(killerTargets()) do
-        local r = m:FindFirstChild("HumanoidRootPart") or m:FindFirstChild("Head")
-        if r and r:IsA("BasePart") then consider(r.Position) end
+    if not S.wsBase then S.wsBase = cur end
+    local target = math.min(S.wsBase * S.spdMul, 500)
+    if math.abs(cur - target) > 0.01 then
+        pcall(function() hum.WalkSpeed = target end)
     end
-    if not best then
-        local n = 0
-        for _, m in ipairs(WS:GetDescendants()) do
-            n = n + 1
-            if n > 6000 then break end
-            if m:IsA("Model") and m ~= LP.Character and not isPlayerChar(m) and m:FindFirstChildOfClass("Humanoid") then
-                local r = m:FindFirstChild("HumanoidRootPart") or m:FindFirstChild("Head")
-                if r and r:IsA("BasePart") then consider(r.Position) end
-            end
-        end
+    S.wsWritten = target
+end
+
+local function setSpeedUp(on)
+    CONFIG.speedUp = on
+    S.wsWritten = nil
+    local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+    if on then
+        if hum then S.wsBase = hum.WalkSpeed end
+    else
+        if hum and S.wsBase then pcall(function() hum.WalkSpeed = S.wsBase end) end
+        S.wsBase = nil
     end
-    return best
 end
 
 local function driveStep(dt)
-    if not (CONFIG.noTurnSlow or CONFIG.curveOn) then return end
     local hum, root = moveHum()
-    if not hum or not root then S.curveActive = false return end
+    if not hum or not root then return end
+
+    pcall(speedStep, hum)
+
+    if not CONFIG.noTurnSlow then return end
     local md = hum.MoveDirection
-    if md.Magnitude < 0.05 then S.curveActive = false return end
-
-    local dir
-    if CONFIG.curveOn then
-        if not S.curveActive then
-            local c = pivotPos(root.Position)
-            if c then
-                S.curveCenter = c
-                S.curveAngle = math.atan2(root.Position.Z - c.Z, root.Position.X - c.X)
-                S.curveActive = true
-            end
-        end
-        if S.curveActive and S.curveCenter then
-            local baseSpd = hum.WalkSpeed * S.ntsMul
-            local rad = math.max(S.curveR, 1)
-            S.curveAngle = S.curveAngle + (baseSpd / rad) * dt * S.curveDir
-            local c = S.curveCenter
-            local tx = c.X + math.cos(S.curveAngle) * rad
-            local tz = c.Z + math.sin(S.curveAngle) * rad
-            local flat = Vector3.new(tx - root.Position.X, 0, tz - root.Position.Z)
-            if flat.Magnitude > 0.01 then dir = flat.Unit end
-        end
-    end
-    if not dir then dir = md.Unit end
-
+    if md.Magnitude < 0.05 then return end
+    local dir = md.Unit
     local spd = hum.WalkSpeed * S.ntsMul
-    if (S.ntsInstant or CONFIG.curveOn) and hum.AutoRotate then
+    if S.ntsInstant and hum.AutoRotate then
         local p = root.Position
         pcall(function() root.CFrame = CFrame.lookAt(p, p + dir) end)
     end
@@ -938,220 +903,6 @@ local function applyOldLight(on)
     end
 end
 
--- ================= olddbd: звуки =================
-local function soundMatch(name)
-    local n = name:lower()
-    for k, id in pairs(OLD_SOUND_IDS) do
-        if n:find(k, 1, true) then return id end
-    end
-end
-
-local function tuneSound(s)
-    if S.sndSaved[s] then return end
-    local id = soundMatch(s.Name)
-    S.sndSaved[s] = { id = s.SoundId, speed = s.PlaybackSpeed, vol = s.Volume }
-    if id then pcall(function() s.SoundId = id end) end
-    pcall(function()
-        s.PlaybackSpeed = 0.88
-        s.Volume = math.min(s.Volume * 1.15, 3)
-    end)
-end
-
-local function scanSounds()
-    local n = 0
-    for _, d in ipairs(WS:GetDescendants()) do
-        n = n + 1
-        if n > 12000 then break end
-        if d:IsA("Sound") and soundMatch(d.Name) then pcall(tuneSound, d) end
-    end
-end
-
-local function restoreSounds()
-    for s, data in pairs(S.sndSaved) do
-        if s.Parent then
-            pcall(function()
-                s.SoundId = data.id
-                s.PlaybackSpeed = data.speed
-                s.Volume = data.vol
-            end)
-        end
-    end
-    table.clear(S.sndSaved)
-end
-
-track(WS.DescendantAdded:Connect(function(d)
-    if CONFIG.oldSounds and d:IsA("Sound") and soundMatch(d.Name) then pcall(tuneSound, d) end
-end))
-
--- ================= olddbd: предметы =================
-local OLD_PALETTE = {
-    Color3.fromRGB(74, 70, 64),
-    Color3.fromRGB(92, 82, 68),
-    Color3.fromRGB(64, 66, 70),
-    Color3.fromRGB(104, 76, 52),
-}
-
-local function tuneItem(inst)
-    if not inst or S.itemSaved[inst] then return end
-    local parts = {}
-    if inst:IsA("BasePart") then table.insert(parts, inst) end
-    for _, d in ipairs(inst:GetDescendants()) do
-        if d:IsA("BasePart") then table.insert(parts, d) end
-    end
-    for i, p in ipairs(parts) do
-        S.itemSaved[p] = { mat = p.Material, col = p.Color, refl = p.Reflectance }
-        pcall(function()
-            p.Material = Enum.Material.SmoothPlastic
-            p.Reflectance = 0
-            p.Color = OLD_PALETTE[(i % #OLD_PALETTE) + 1]
-        end)
-    end
-    for _, d in ipairs(inst:GetDescendants()) do
-        if d:IsA("Light") then
-            S.itemSaved[d] = { light = true, bright = d.Brightness }
-            pcall(function() d.Brightness = math.min(d.Brightness, 2) end)
-        end
-    end
-end
-
-local function itemRoots()
-    local out = {}
-    local char = LP.Character
-    local bag = LP:FindFirstChildOfClass("Backpack")
-    for _, cont in ipairs({ char, bag }) do
-        if cont then
-            for _, d in ipairs(cont:GetChildren()) do
-                if d:IsA("Tool") and nameHas(d.Name, ITEM_WORDS) then table.insert(out, d) end
-            end
-        end
-    end
-    return out
-end
-
-local function applyOldItems()
-    for _, t in ipairs(itemRoots()) do pcall(tuneItem, t) end
-end
-
-local function restoreItems()
-    for inst, data in pairs(S.itemSaved) do
-        if inst.Parent then
-            pcall(function()
-                if data.light then
-                    inst.Brightness = data.bright
-                else
-                    inst.Material = data.mat
-                    inst.Color = data.col
-                    inst.Reflectance = data.refl
-                end
-            end)
-        end
-    end
-    table.clear(S.itemSaved)
-end
-
--- ================= olddbd: фонарик =================
-local function clearFlash()
-    local char = LP.Character
-    if not char then return end
-    local f = char:FindFirstChild("SVDOLDFL")
-    if f then pcall(function() f:Destroy() end) end
-end
-
-local function syncFlash()
-    local char = LP.Character
-    if not char then return end
-    local f = char:FindFirstChild("SVDOLDFL")
-    if not f then return end
-    for _, d in ipairs(f:GetDescendants()) do
-        if d:IsA("SpotLight") then pcall(function() d.Brightness = S.flashB end) end
-    end
-end
-
-local function buildFlash()
-    local char = LP.Character
-    if not char then return end
-    local hand = char:FindFirstChild("RightHand") or char:FindFirstChild("Right Arm")
-    if not hand or not hand:IsA("BasePart") then return end
-    clearFlash()
-
-    local folder = Instance.new("Folder")
-    folder.Name = "SVDOLDFL"
-    folder.Parent = char
-
-    local base = hand.CFrame * CFrame.new(0, -0.34, -0.85) * CFrame.Angles(0, math.pi / 2, 0)
-
-    local function mk(name, x, len, dia, col, mat)
-        local p = Instance.new("Part")
-        p.Name = name
-        p.Shape = Enum.PartType.Cylinder
-        p.Size = Vector3.new(len, dia, dia)
-        p.Color = col
-        p.Material = mat
-        p.CFrame = base * CFrame.new(x, 0, 0)
-        p.CanCollide = false
-        p.CanQuery = false
-        p.CanTouch = false
-        p.CastShadow = true
-        p.TopSurface = Enum.SurfaceType.Smooth
-        p.BottomSurface = Enum.SurfaceType.Smooth
-        pcall(function() p.Massless = true end)
-        p.Parent = folder
-        local w = Instance.new("WeldConstraint")
-        w.Part0 = hand
-        w.Part1 = p
-        w.Parent = p
-        return p
-    end
-
-    mk("body", 0.00, 1.10, 0.34, Color3.fromRGB(56, 56, 58), Enum.Material.Metal)
-    mk("rib1", -0.30, 0.05, 0.38, Color3.fromRGB(44, 44, 46), Enum.Material.Metal)
-    mk("rib2", -0.15, 0.05, 0.38, Color3.fromRGB(44, 44, 46), Enum.Material.Metal)
-    mk("rib3", 0.00, 0.05, 0.38, Color3.fromRGB(44, 44, 46), Enum.Material.Metal)
-    mk("rust1", -0.22, 0.28, 0.355, Color3.fromRGB(104, 68, 48), Enum.Material.CorrodedMetal)
-    mk("rust2", 0.32, 0.16, 0.352, Color3.fromRGB(92, 62, 44), Enum.Material.CorrodedMetal)
-    mk("head", 0.62, 0.34, 0.50, Color3.fromRGB(70, 68, 66), Enum.Material.Metal)
-    mk("tail", -0.60, 0.14, 0.36, Color3.fromRGB(48, 48, 50), Enum.Material.Metal)
-    local lens = mk("lens", 0.80, 0.06, 0.44, Color3.fromRGB(255, 244, 214), Enum.Material.Neon)
-
-    local btn = Instance.new("Part")
-    btn.Name = "btn"
-    btn.Size = Vector3.new(0.16, 0.10, 0.14)
-    btn.Color = Color3.fromRGB(38, 38, 40)
-    btn.Material = Enum.Material.Metal
-    btn.CFrame = base * CFrame.new(0.05, 0.20, 0)
-    btn.CanCollide = false
-    btn.CanQuery = false
-    btn.CanTouch = false
-    btn.CastShadow = true
-    pcall(function() btn.Massless = true end)
-    btn.Parent = folder
-    local bw = Instance.new("WeldConstraint")
-    bw.Part0 = hand
-    bw.Part1 = btn
-    bw.Parent = btn
-
-    local sp = Instance.new("SpotLight")
-    sp.Name = "SVDOLDSPOT"
-    sp.Face = Enum.NormalId.Right
-    sp.Angle = 75
-    sp.Range = 70
-    sp.Brightness = S.flashB
-    sp.Color = Color3.fromRGB(255, 238, 200)
-    sp.Shadows = false
-    sp.Parent = lens
-end
-
-local function ensureFlash()
-    local char = LP.Character
-    if not char or not char:FindFirstChildOfClass("Humanoid") then return end
-    local f = char:FindFirstChild("SVDOLDFL")
-    if f and f:FindFirstChild("body") then
-        if not f:FindFirstChild("lens") then pcall(buildFlash) end
-        return
-    end
-    pcall(buildFlash)
-end
-
 -- ================= фиксация =================
 local function enforce()
     if not S.partsFolder or not S.partsFolder.Parent then pcall(getFolder) end
@@ -1181,7 +932,6 @@ local function enforce()
     pcall(applyFov)
     if S.skyMode ~= "off" then pcall(syncSky) end
     if CONFIG.oldLight then pcall(applyOldLight, true) end
-    if CONFIG.oldFlash then pcall(ensureFlash) end
 end
 
 pcall(function()
@@ -1207,10 +957,10 @@ local function watchChar(char)
     S.watched[char] = true
     S.cmTries[char] = nil
     S.charMode[char] = nil
-    S.curveActive = false
+    S.wsBase = nil
+    S.wsWritten = nil
     enforce()
     for _, d in ipairs({ 0.2, 0.5, 0.9, 1.5, 2.5 }) do task.delay(d, enforce) end
-    if CONFIG.oldFlash then task.delay(0.4, ensureFlash) end
 
     track(char.DescendantAdded:Connect(function(d)
         if d:IsA("BasePart") then hookPart(d) end
@@ -1230,7 +980,7 @@ local function watchChar(char)
     if hum then
         track(hum:GetPropertyChangedSignal("RigType"):Connect(function() task.defer(enforce) end))
         track(hum.Died:Connect(function()
-            S.curveActive = false
+            S.wsWritten = nil
             for _, d in ipairs({ 0.3, 0.8 }) do task.delay(d, enforce) end
         end))
     end
@@ -1852,6 +1602,20 @@ local function build()
 
     -- МУВМЕНТ
     S.panel = S.pages.move
+    section("скорость")
+    S.setSpeedUp = row("Подкрутка скорости", CONFIG.speedUp, function(v)
+        setSpeedUp(v)
+        status(v and "подкрутка скорости вкл" or "подкрутка скорости выкл")
+    end)
+    S.spdSet = slider("Множитель", 105, 160, math.floor(S.spdMul * 100), function(v)
+        S.spdMul = v / 100
+    end, 5, function(v) return tostring(v) .. "%" end)
+    button("Сбросить на 100%", function()
+        S.spdMul = 1
+        if S.spdSet then S.spdSet(100) end
+        status("множитель сброшен")
+    end)
+
     section("разворот")
     S.setNts = row("Отключить замедление на развороте", CONFIG.noTurnSlow, function(v)
         CONFIG.noTurnSlow = v
@@ -1860,28 +1624,6 @@ local function build()
     S.setNtsInstant = row("Мгновенный доворот", S.ntsInstant, function(v)
         S.ntsInstant = v
         status(v and "мгновенный доворот вкл" or "мгновенный доворот выкл")
-    end, 26)
-    S.ntsMulSet = slider("Компенсация скорости", 100, 170, math.floor(S.ntsMul * 100), function(v)
-        S.ntsMul = v / 100
-    end, 5, function(v) return tostring(v) .. "%" end)
-    button("Сбросить компенсацию", function()
-        S.ntsMul = 1
-        if S.ntsMulSet then S.ntsMulSet(100) end
-        status("компенсация сброшена")
-    end)
-
-    section("круг")
-    S.setCurve = row("Ассист круга", CONFIG.curveOn, function(v)
-        CONFIG.curveOn = v
-        S.curveActive = false
-        status(v and "ассист круга вкл" or "ассист круга выкл")
-    end)
-    S.curveRSet = slider("Радиус круга", 4, 40, S.curveR, function(v)
-        S.curveR = v
-    end, 1, function(v) return tostring(v) .. " st" end)
-    row("Против часовой", S.curveDir == -1, function(v)
-        S.curveDir = v and -1 or 1
-        status(v and "круг влево" or "круг вправо")
     end, 26)
 
     -- КАМЕРА
@@ -1922,40 +1664,6 @@ local function build()
         applyOldLight(v)
         status(v and "старый свет вкл" or "старый свет выкл")
     end)
-    section("звуки")
-    S.setOldSounds = row("Старые звуки", CONFIG.oldSounds, function(v)
-        CONFIG.oldSounds = v
-        if v then scanSounds() else restoreSounds() end
-        status(v and "старые звуки вкл" or "старые звуки выкл")
-    end)
-    button("Переприменить звуки", function()
-        if not CONFIG.oldSounds then status("сначала включи звуки", WARN) return end
-        restoreSounds()
-        scanSounds()
-        status("звуки перезаписаны")
-    end)
-    section("предметы")
-    S.setOldItems = row("Старый вид предметов", CONFIG.oldItems, function(v)
-        CONFIG.oldItems = v
-        if v then applyOldItems() else restoreItems() end
-        status(v and "предметы заменены" or "предметы восстановлены")
-    end)
-    button("Переприменить предметы", function()
-        if not CONFIG.oldItems then status("сначала включи замену", WARN) return end
-        restoreItems()
-        applyOldItems()
-        status("предметы перезаписаны")
-    end)
-    section("фонарик 2018")
-    S.setOldFlash = row("Старый фонарик в руке", CONFIG.oldFlash, function(v)
-        CONFIG.oldFlash = v
-        if v then buildFlash() else clearFlash() end
-        status(v and "фонарик в руке" or "фонарик убран")
-    end)
-    S.flashBSet = slider("Яркость луча", 0, 30, math.floor(S.flashB), function(v)
-        S.flashB = v
-        syncFlash()
-    end, 1)
 
     setTab("look")
 
@@ -1983,10 +1691,8 @@ local function build()
         pcall(function() RunS:UnbindFromRenderStep("SVDDrive") end)
         pcall(function() CAS:UnbindAction("SVDMenu") end)
         pcall(function() CAS:UnbindAction("SVDCam") end)
-        pcall(function() if CONFIG.oldSounds then restoreSounds() end end)
-        pcall(function() if CONFIG.oldItems then restoreItems() end end)
+        pcall(function() if CONFIG.speedUp then setSpeedUp(false) end end)
         pcall(function() if CONFIG.oldLight then applyOldLight(false) end end)
-        pcall(clearFlash)
         if S.partsFolder then
             for _, o in ipairs(S.partsFolder:GetChildren()) do pcall(function() o:Destroy() end) end
         end
