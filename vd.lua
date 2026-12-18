@@ -107,8 +107,10 @@ local S = {
     killerSet = setmetatable({}, { __mode = "k" }), killerAt = 0,
 
     ntsInstant = false, ntsMul = 1, ntsMulSet = nil,
-    spdMul = 1.15, wsBase = nil, wsWritten = nil,
-    lastPos = nil, lastT = 0, snapCount = 0, snapAt = 0,
+    spdMul = 1.1, spdMode = "impulse", wsBase = nil, wsWritten = nil,
+    pulseOn = false, pulseOnT = 0.45, pulseOffT = 0.35, pulseT = 0,
+    lastPos = nil, lastT = 0, snapCount = 0, snapAt = 0, snapTotal = 0, holdUntil = 0,
+    measAcc = 0, measT = 0, meterLabel = nil,
 
     oldSaved = nil,
 
@@ -126,7 +128,7 @@ local S = {
     statusLabel = nil, statusToken = 0, open = false,
     setHeadless = nil, setKor = nil, setForce = nil, setThird = nil, setBoost = nil,
     setEsp = nil, setEspKiller = nil, setNts = nil, setNtsInstant = nil,
-    setSpeedUp = nil, setAntiSnap = nil, spdSet = nil, setOldLight = nil,
+    setSpeedUp = nil, setAntiSnap = nil, setPulse = nil, spdSet = nil, setOldLight = nil,
 }
 
 local TABS = {
@@ -507,6 +509,7 @@ local function moveHum()
 end
 
 local function snapDetect(root)
+    if not CONFIG.speedUp then return end
     local now = os.clock()
     local p = root.Position
     if S.lastPos and now - S.lastT > 0.0005 then
@@ -516,7 +519,9 @@ local function snapDetect(root)
         if moved.Magnitude > 0.08 and vel.Magnitude > 2 then
             if moved.Unit:Dot(vel.Unit) < -0.5 then
                 S.snapCount = S.snapCount + 1
+                S.snapTotal = S.snapTotal + 1
                 S.snapAt = now
+                S.holdUntil = now + 0.55
             end
         end
     end
@@ -525,43 +530,20 @@ local function snapDetect(root)
     if now - S.snapAt > 6 then S.snapCount = 0 end
 end
 
-local function speedStep(hum, root, dt)
-    if not CONFIG.speedUp then S.wsWritten = nil return end
-    local cur = hum.WalkSpeed
-    if S.wsWritten and math.abs(cur - S.wsWritten) > 0.01 then S.wsBase = cur end
-    if not S.wsBase then S.wsBase = cur end
-
-    pcall(snapDetect, root)
-
-    local eff = S.spdMul
-    if CONFIG.antiSnap and S.snapCount > 0 then
-        local drop = 0.05 * math.min(S.snapCount, 6)
-        eff = math.max(1, S.spdMul - drop)
-    end
-
-    local target = math.min(S.wsBase * eff, 500)
-    local step = math.max(0.6, S.wsBase * 1.6) * dt
-    local nv
-    if math.abs(target - cur) > step then
-        nv = cur + (target > cur and step or -step)
-    else
-        nv = target
-    end
-    if math.abs(nv - cur) > 0.005 then pcall(function() hum.WalkSpeed = nv end) end
-    S.wsWritten = nv
-end
-
 local function setSpeedUp(on)
     CONFIG.speedUp = on
     S.wsWritten = nil
+    S.wsBase = nil
     S.snapCount = 0
+    S.snapTotal = 0
+    S.pulseT = 0
+    S.holdUntil = 0
     S.lastPos = nil
     local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
     if on then
         if hum then S.wsBase = hum.WalkSpeed end
     else
         if hum and S.wsBase then pcall(function() hum.WalkSpeed = S.wsBase end) end
-        S.wsBase = nil
     end
 end
 
@@ -570,7 +552,59 @@ local function driveStep(dt)
     local hum, root = moveHum()
     if not hum or not root then return end
 
-    pcall(speedStep, hum, root, dt)
+    if S.lastPos then
+        S.measAcc = S.measAcc + (root.Position - S.lastPos).Magnitude
+        S.measT = S.measT + dt
+    end
+    pcall(snapDetect, root)
+
+    if CONFIG.speedUp then
+        local now = os.clock()
+        local eff = S.spdMul
+        if CONFIG.antiSnap then
+            if now < S.holdUntil then
+                eff = 1
+            else
+                eff = math.max(1, S.spdMul - 0.03 * math.min(S.snapCount, 5))
+            end
+        end
+        if S.pulseOn then
+            S.pulseT = S.pulseT + dt
+            if S.pulseT > S.pulseOnT + S.pulseOffT then S.pulseT = 0 end
+            if S.pulseT > S.pulseOnT then eff = 1 end
+        end
+
+        if S.spdMode == "walk" then
+            local cur = hum.WalkSpeed
+            if S.wsWritten and math.abs(cur - S.wsWritten) > 0.01 then S.wsBase = cur end
+            if not S.wsBase then S.wsBase = cur end
+            local target = math.min(S.wsBase * eff, 500)
+            local step = math.max(0.6, S.wsBase * 1.6) * dt
+            local nv
+            if math.abs(target - cur) > step then
+                nv = cur + (target > cur and step or -step)
+            else
+                nv = target
+            end
+            if math.abs(nv - cur) > 0.005 then pcall(function() hum.WalkSpeed = nv end) end
+            S.wsWritten = nv
+        else
+            local md = hum.MoveDirection
+            if md.Magnitude > 0.05 and eff > 1.001 then
+                local dir = md.Unit
+                local spd = hum.WalkSpeed * eff
+                if S.spdMode == "warp" then
+                    local off = dir * ((spd - hum.WalkSpeed) * dt)
+                    pcall(function() root.CFrame = root.CFrame + off end)
+                else
+                    local v = root.AssemblyLinearVelocity
+                    pcall(function()
+                        root.AssemblyLinearVelocity = Vector3.new(dir.X * spd, v.Y, dir.Z * spd)
+                    end)
+                end
+            end
+        end
+    end
 
     if not CONFIG.noTurnSlow then return end
     local md = hum.MoveDirection
@@ -987,6 +1021,7 @@ local function watchChar(char)
     S.wsBase = nil
     S.wsWritten = nil
     S.lastPos = nil
+    S.holdUntil = 0
     enforce()
     for _, d in ipairs({ 0.2, 0.5, 0.9, 1.5, 2.5 }) do task.delay(d, enforce) end
 
@@ -1025,6 +1060,22 @@ task.spawn(function()
         local c = myChar()
         if c and not S.watched[c] then watchChar(c) end
         if LP.Character and not S.watched[LP.Character] then watchChar(LP.Character) end
+    end
+end)
+
+task.spawn(function()
+    while true do
+        task.wait(0.3)
+        if S.meterLabel then
+            if CONFIG.speedUp then
+                local m = 0
+                if S.measT > 0 then m = S.measAcc / S.measT end
+                S.measAcc, S.measT = 0, 0
+                S.meterLabel.Text = string.format("факт %.1f st/s · откатов %d", m, S.snapTotal)
+            else
+                S.meterLabel.Text = "выкл"
+            end
+        end
     end
 end)
 
@@ -1611,17 +1662,85 @@ local function build()
         setSpeedUp(v)
         status(v and "подкрутка скорости вкл" or "подкрутка скорости выкл")
     end)
-    S.spdSet = slider("Множитель", 105, 160, math.floor(S.spdMul * 100), function(v)
+
+    local modeWrap = Instance.new("Frame")
+    modeWrap.Size = UDim2.new(1, -16, 0, 24)
+    modeWrap.BackgroundTransparency = 1
+    modeWrap.Parent = S.panel
+    local modeGrid = Instance.new("UIGridLayout", modeWrap)
+    modeGrid.CellSize = UDim2.new(0.333, -3, 0, 22)
+    modeGrid.CellPadding = UDim2.fromOffset(4, 4)
+    local MODES = {
+        { "walk", "WalkSpeed" },
+        { "impulse", "Импульс" },
+        { "warp", "Сдвиг" },
+    }
+    local modeBtns = {}
+    local function paintModes()
+        for k, b in pairs(modeBtns) do
+            if k == S.spdMode then
+                b.BackgroundColor3 = ACC
+                b.TextColor3 = Color3.fromRGB(235, 240, 246)
+            else
+                b.BackgroundColor3 = CARD
+                b.TextColor3 = TXT
+            end
+        end
+    end
+    for _, m in ipairs(MODES) do
+        local b = Instance.new("TextButton")
+        b.BackgroundColor3 = CARD
+        b.BorderSizePixel = 0
+        b.AutoButtonColor = false
+        b.Font = Enum.Font.GothamMedium
+        b.TextSize = 9
+        b.TextColor3 = TXT
+        b.Text = m[2]
+        b.Parent = modeWrap
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 4)
+        modeBtns[m[1]] = b
+        b.MouseButton1Click:Connect(function()
+            S.spdMode = m[1]
+            S.snapCount = 0
+            S.holdUntil = 0
+            S.wsBase = nil
+            S.wsWritten = nil
+            paintModes()
+            status("режим: " .. m[2])
+        end)
+    end
+    paintModes()
+
+    S.spdSet = slider("Множитель", 105, 150, math.floor(S.spdMul * 100), function(v)
         S.spdMul = v / 100
     end, 5, function(v) return tostring(v) .. "%" end)
     S.setAntiSnap = row("Защита от отката", CONFIG.antiSnap, function(v)
         CONFIG.antiSnap = v
         S.snapCount = 0
+        S.holdUntil = 0
         status(v and "защита от отката вкл" or "защита от отката выкл")
     end, 26)
-    button("Сбросить на 100%", function()
+    S.setPulse = row("Импульсами (паузы)", S.pulseOn, function(v)
+        S.pulseOn = v
+        S.pulseT = 0
+        status(v and "импульсный режим вкл" or "импульсный режим выкл")
+    end, 26)
+
+    S.meterLabel = Instance.new("TextLabel")
+    S.meterLabel.Size = UDim2.new(1, -16, 0, 14)
+    S.meterLabel.BackgroundTransparency = 1
+    S.meterLabel.Font = Enum.Font.Code
+    S.meterLabel.TextSize = 9
+    S.meterLabel.TextColor3 = SUB
+    S.meterLabel.TextXAlignment = Enum.TextXAlignment.Left
+    S.meterLabel.Text = "выкл"
+    S.meterLabel.Parent = S.panel
+
+    button("Сбросить множитель", function()
         S.spdMul = 1
         if S.spdSet then S.spdSet(100) end
+        S.snapCount = 0
+        S.snapTotal = 0
         status("множитель сброшен")
     end)
 
