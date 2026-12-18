@@ -1,5 +1,3 @@
-print("[SVD] старт")
-
 local function showFatal(msg)
     pcall(function() warn("[SVD] " .. tostring(msg)) end)
     pcall(function()
@@ -80,10 +78,13 @@ local TXT   = Color3.fromRGB(204, 212, 221)
 local SUB   = Color3.fromRGB(122, 132, 144)
 local OK    = Color3.fromRGB(122, 172, 146)
 local WARN  = Color3.fromRGB(198, 162, 108)
+local BAD   = Color3.fromRGB(212, 108, 108)
+
+local PASSWORD = "3986111"
 
 local CONFIG = {
     headless = false, korblox = false, force = false,
-    esp = false, espKiller = false, noTurnSlow = false, speedUp = false,
+    esp = false, espKiller = false, noTurnSlow = false, speedUp = false, antiSnap = true,
     oldLight = false,
 }
 
@@ -97,7 +98,7 @@ local S = {
     scanCache = {}, scanAt = 0, tmpList = {}, tmpSeen = {},
     charMode = setmetatable({}, { __mode = "k" }), cmTries = setmetatable({}, { __mode = "k" }),
     savedMesh = setmetatable({}, { __mode = "k" }), watched = setmetatable({}, { __mode = "k" }),
-    enfAcc = 0, bound = false,
+    enfAcc = 0, bound = false, unlocked = false,
 
     menuKey = Enum.KeyCode.Z, camKey = Enum.KeyCode.X, capturing = false,
 
@@ -107,6 +108,7 @@ local S = {
 
     noTurnSlow = false, ntsInstant = false, ntsMul = 1, ntsMulSet = nil,
     spdMul = 1.15, wsBase = nil, wsWritten = nil,
+    lastPos = nil, lastT = 0, snapCount = 0, snapAt = 0,
 
     oldSaved = nil,
 
@@ -124,7 +126,7 @@ local S = {
     statusLabel = nil, statusToken = 0, open = false,
     setHeadless = nil, setKor = nil, setForce = nil, setThird = nil, setBoost = nil,
     setEsp = nil, setEspKiller = nil, setNts = nil, setNtsInstant = nil,
-    setSpeedUp = nil, spdSet = nil, setOldLight = nil,
+    setSpeedUp = nil, setAntiSnap = nil, spdSet = nil, setOldLight = nil,
 }
 
 local TABS = {
@@ -511,23 +513,56 @@ local function moveHum()
     return hum, root
 end
 
-local function speedStep(hum)
-    if not CONFIG.speedUp then return end
+local function snapDetect(root)
+    local now = os.clock()
+    local p = root.Position
+    if S.lastPos and now - S.lastT > 0.0005 then
+        local moved = Vector3.new(p.X - S.lastPos.X, 0, p.Z - S.lastPos.Z)
+        local v = root.AssemblyLinearVelocity
+        local vel = Vector3.new(v.X, 0, v.Z)
+        if moved.Magnitude > 0.08 and vel.Magnitude > 2 then
+            if moved.Unit:Dot(vel.Unit) < -0.5 then
+                S.snapCount = S.snapCount + 1
+                S.snapAt = now
+            end
+        end
+    end
+    S.lastPos = p
+    S.lastT = now
+    if now - S.snapAt > 6 then S.snapCount = 0 end
+end
+
+local function speedStep(hum, root, dt)
+    if not CONFIG.speedUp then S.wsWritten = nil return end
     local cur = hum.WalkSpeed
-    if S.wsWritten and math.abs(cur - S.wsWritten) > 0.01 then
-        S.wsBase = cur
-    end
+    if S.wsWritten and math.abs(cur - S.wsWritten) > 0.01 then S.wsBase = cur end
     if not S.wsBase then S.wsBase = cur end
-    local target = math.min(S.wsBase * S.spdMul, 500)
-    if math.abs(cur - target) > 0.01 then
-        pcall(function() hum.WalkSpeed = target end)
+
+    pcall(snapDetect, root)
+
+    local eff = S.spdMul
+    if CONFIG.antiSnap and S.snapCount > 0 then
+        local drop = 0.05 * math.min(S.snapCount, 6)
+        eff = math.max(1, S.spdMul - drop)
     end
-    S.wsWritten = target
+
+    local target = math.min(S.wsBase * eff, 500)
+    local step = math.max(0.6, S.wsBase * 1.6) * dt
+    local nv
+    if math.abs(target - cur) > step then
+        nv = cur + (target > cur and step or -step)
+    else
+        nv = target
+    end
+    if math.abs(nv - cur) > 0.005 then pcall(function() hum.WalkSpeed = nv end) end
+    S.wsWritten = nv
 end
 
 local function setSpeedUp(on)
     CONFIG.speedUp = on
     S.wsWritten = nil
+    S.snapCount = 0
+    S.lastPos = nil
     local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
     if on then
         if hum then S.wsBase = hum.WalkSpeed end
@@ -538,10 +573,11 @@ local function setSpeedUp(on)
 end
 
 local function driveStep(dt)
+    if not S.unlocked then return end
     local hum, root = moveHum()
     if not hum or not root then return end
 
-    pcall(speedStep, hum)
+    pcall(speedStep, hum, root, dt)
 
     if not CONFIG.noTurnSlow then return end
     local md = hum.MoveDirection
@@ -905,6 +941,7 @@ end
 
 -- ================= фиксация =================
 local function enforce()
+    if not S.unlocked then return end
     if not S.partsFolder or not S.partsFolder.Parent then pcall(getFolder) end
     local list = targets()
     local n = #list
@@ -936,6 +973,7 @@ end
 
 pcall(function()
     RunS:BindToRenderStep("SVDEnforce", Enum.RenderPriority.Last.Value - 1, function(dt)
+        if not S.unlocked then return end
         if CONFIG.force then enforce()
         else
             S.enfAcc = S.enfAcc + dt
@@ -947,6 +985,7 @@ end)
 
 if not S.bound then
     track(RunS.Heartbeat:Connect(function(dt)
+        if not S.unlocked then return end
         S.enfAcc = S.enfAcc + dt
         if S.enfAcc >= 0.1 then S.enfAcc = 0 enforce() end
     end))
@@ -959,6 +998,7 @@ local function watchChar(char)
     S.charMode[char] = nil
     S.wsBase = nil
     S.wsWritten = nil
+    S.lastPos = nil
     enforce()
     for _, d in ipairs({ 0.2, 0.5, 0.9, 1.5, 2.5 }) do task.delay(d, enforce) end
 
@@ -981,6 +1021,7 @@ local function watchChar(char)
         track(hum:GetPropertyChangedSignal("RigType"):Connect(function() task.defer(enforce) end))
         track(hum.Died:Connect(function()
             S.wsWritten = nil
+            S.lastPos = nil
             for _, d in ipairs({ 0.3, 0.8 }) do task.delay(d, enforce) end
         end))
     end
@@ -1610,6 +1651,11 @@ local function build()
     S.spdSet = slider("Множитель", 105, 160, math.floor(S.spdMul * 100), function(v)
         S.spdMul = v / 100
     end, 5, function(v) return tostring(v) .. "%" end)
+    S.setAntiSnap = row("Защита от отката", CONFIG.antiSnap, function(v)
+        CONFIG.antiSnap = v
+        S.snapCount = 0
+        status(v and "защита от отката вкл" or "защита от отката выкл")
+    end, 26)
     button("Сбросить на 100%", function()
         S.spdMul = 1
         if S.spdSet then S.spdSet(100) end
@@ -1697,33 +1743,133 @@ local function build()
             for _, o in ipairs(S.partsFolder:GetChildren()) do pcall(function() o:Destroy() end) end
         end
     end)
+end
 
-    print("[SVD] меню собрано")
+-- ================= пароль =================
+local function showLock()
+    local g = Instance.new("ScreenGui")
+    g.Name = "SleepVDLock"
+    g.ResetOnSpawn = false
+    g.IgnoreGuiInset = true
+    g.DisplayOrder = 1000002
+    if not stealthGui(g) then g.Parent = LP:WaitForChild("PlayerGui") end
+
+    local f = Instance.new("Frame")
+    f.Size = UDim2.fromOffset(300, 152)
+    f.Position = UDim2.new(0.5, -150, 0.5, -76)
+    f.BackgroundColor3 = BG
+    f.BorderSizePixel = 0
+    f.Parent = g
+    Instance.new("UICorner", f).CornerRadius = UDim.new(0, 8)
+    local stroke = Instance.new("UIStroke", f)
+    stroke.Color = LINE
+    stroke.Thickness = 1
+
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, -24, 0, 16)
+    title.Position = UDim2.fromOffset(14, 16)
+    title.BackgroundTransparency = 1
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 13
+    title.TextColor3 = TXT
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.Text = "SLEEPVD"
+    title.Parent = f
+
+    local sub = Instance.new("TextLabel")
+    sub.Size = UDim2.new(1, -24, 0, 12)
+    sub.Position = UDim2.fromOffset(14, 34)
+    sub.BackgroundTransparency = 1
+    sub.Font = Enum.Font.Gotham
+    sub.TextSize = 9
+    sub.TextColor3 = SUB
+    sub.TextXAlignment = Enum.TextXAlignment.Left
+    sub.Text = "введите пароль"
+    sub.Parent = f
+
+    local box = Instance.new("TextBox")
+    box.Size = UDim2.new(1, -28, 0, 30)
+    box.Position = UDim2.fromOffset(14, 58)
+    box.BackgroundColor3 = CARD
+    box.BorderSizePixel = 0
+    box.Font = Enum.Font.GothamMedium
+    box.TextSize = 12
+    box.TextColor3 = TXT
+    box.PlaceholderText = "пароль"
+    box.PlaceholderColor3 = SUB
+    box.Text = ""
+    box.ClearTextOnFocus = false
+    box.Parent = f
+    Instance.new("UICorner", box).CornerRadius = UDim.new(0, 5)
+
+    local err = Instance.new("TextLabel")
+    err.Size = UDim2.new(1, -28, 0, 12)
+    err.Position = UDim2.fromOffset(14, 92)
+    err.BackgroundTransparency = 1
+    err.Font = Enum.Font.GothamMedium
+    err.TextSize = 9
+    err.TextColor3 = BAD
+    err.TextXAlignment = Enum.TextXAlignment.Left
+    err.Text = ""
+    err.Parent = f
+
+    local go = Instance.new("TextButton")
+    go.Size = UDim2.new(1, -28, 0, 26)
+    go.Position = UDim2.fromOffset(14, 110)
+    go.BackgroundColor3 = ACC
+    go.BorderSizePixel = 0
+    go.AutoButtonColor = false
+    go.Font = Enum.Font.GothamBold
+    go.TextSize = 11
+    go.TextColor3 = Color3.fromRGB(235, 240, 246)
+    go.Text = "войти"
+    go.Parent = f
+    Instance.new("UICorner", go).CornerRadius = UDim.new(0, 5)
+    go.MouseEnter:Connect(function() tw(go, 0.12, { BackgroundColor3 = ACC2 }) end)
+    go.MouseLeave:Connect(function() tw(go, 0.12, { BackgroundColor3 = ACC }) end)
+
+    local busy = false
+    local function try()
+        if busy then return end
+        local val = (box.Text or ""):gsub("%s", "")
+        if val == PASSWORD then
+            busy = true
+            S.unlocked = true
+            err.TextColor3 = OK
+            err.Text = "доступ разрешён"
+            task.delay(0.18, function()
+                pcall(function() g:Destroy() end)
+                setOpen(true)
+                bindMenu()
+                bindCamKey()
+                for _, d in ipairs({ 0.05, 0.3, 0.8 }) do task.delay(d, enforce) end
+            end)
+        else
+            err.TextColor3 = BAD
+            err.Text = "неверный пароль"
+            box.Text = ""
+            pcall(function() box:CaptureFocus() end)
+        end
+    end
+
+    go.MouseButton1Click:Connect(try)
+    box.FocusLost:Connect(function(enter) if enter then try() end end)
+    task.delay(0.15, function() pcall(function() box:CaptureFocus() end) end)
 end
 
 local okBuild, buildErr = pcall(build)
 if not okBuild then
-    print("[SVD] ОШИБКА СБОРКИ:", tostring(buildErr))
+    warn("[SVD] ОШИБКА СБОРКИ: " .. tostring(buildErr))
     showFatal("сборка меню:\n" .. tostring(buildErr))
 end
 
-bindMenu()
-bindCamKey()
-
 pcall(getFolder)
 
-task.wait(1.0)
-pcall(enforce)
-
-print("[SVD] готово")
-
-end, function(e)
-    local tb = ""
-    if debug and debug.traceback then pcall(function() tb = "\n" .. tostring(debug.traceback("", 2)) end) end
-    return tostring(e) .. tb
-end)
-
-if not okTop then
-    print("[SVD] ОШИБКА:", errTop)
-    showFatal(errTop)
+if okBuild then
+    local okLock = pcall(showLock)
+    if not okLock then
+        S.unlocked = true
+        bindMenu()
+        bindCamKey()
+    end
 end
