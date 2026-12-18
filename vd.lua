@@ -1,4 +1,4 @@
-print("[SVD] старт") -- v2
+print("[SVD] старт")
 
 local function showFatal(msg)
     pcall(function() warn("[SVD] " .. tostring(msg)) end)
@@ -62,7 +62,6 @@ local TweenS   = ref(game:GetService("TweenService"))
 local Lighting = ref(game:GetService("Lighting"))
 local RunS     = ref(game:GetService("RunService"))
 local CAS      = ref(game:GetService("ContextActionService"))
-local VIM      = ref(game:GetService("VirtualInputManager"))
 local WS       = ref(workspace)
 local LP       = Players.LocalPlayer
 
@@ -89,7 +88,6 @@ local CONFIG = {
 
 local KILLER_WORDS = { "killer", "murder", "monster", "maniac", "hunter", "boss", "entity",
                        "stalker", "slasher", "nemesis", "beast" }
-local HOOK_WORDS = { "hook", "meat", "post", "peg" }
 
 local status
 
@@ -106,10 +104,8 @@ local S = {
     npcColor = Color3.fromRGB(235, 85, 85),
     killerSet = setmetatable({}, { __mode = "k" }), killerAt = 0,
 
-    parryOn = false, parryKey = Enum.KeyCode.F, parryRadius = 10,
-    carryOn = false, carryKey = Enum.KeyCode.E,
-    hookOn = false, hookKey = Enum.KeyCode.R,
-    auraOn = false, auraRadius = 12,
+    spinOn = false, spinKey = Enum.KeyCode.C, spinRadius = 4, spinSpeed = 540, spinDir = 1,
+    spinning = false, spinCenter = nil, spinAngle = 0, spinBaseWS = 16, spinAuto = true,
 
     fovTarget = 70, fovWriting = false,
     third = false, camMode = nil, camMin = nil, camMax = nil,
@@ -124,14 +120,13 @@ local S = {
     gui = nil, shell = nil, panel = nil, pages = {}, tabBtns = {}, activeTab = nil, pageTitle = nil,
     statusLabel = nil, statusToken = 0, open = false,
     setHeadless = nil, setKor = nil, setForce = nil, setThird = nil, setBoost = nil,
-    setEsp = nil, setEspKiller = nil,
-    setParry = nil, setCarry = nil, setHook = nil, setAura = nil,
+    setEsp = nil, setEspKiller = nil, setSpin = nil, setSpinDir = nil,
 }
 
 local TABS = {
     { id = "look", label = "Внешка" },
     { id = "sky",  label = "Небо" },
-    { id = "kill", label = "Убийца" },
+    { id = "move", label = "Мувмент" },
     { id = "cam",  label = "Камера" },
     { id = "fps",  label = "FPS" },
 }
@@ -146,23 +141,6 @@ local function stealthGui(g)
     if prot then pcall(prot, g) end
     if h then if pcall(function() g.Parent = h end) then return true end end
     return pcall(function() g.Parent = game:GetService("CoreGui") end)
-end
-
--- ================= ввод =================
-local function press(key)
-    pcall(function()
-        VIM:SendKeyDown(key)
-        task.wait(0.03)
-        VIM:SendKeyUp(key)
-    end)
-end
-
-local function click()
-    pcall(function()
-        VIM:SendMouseButtonEvent(0, 0, 0, true, game, 0)
-        task.wait(0.03)
-        VIM:SendMouseButtonEvent(0, 0, 0, false, game, 0)
-    end)
 end
 
 -- ================= поиск целей =================
@@ -237,47 +215,6 @@ local function killerTargets()
         end
     end
     return out
-end
-
-local function worldParts(words)
-    local out = {}
-    local n = 0
-    for _, d in ipairs(WS:GetDescendants()) do
-        n = n + 1
-        if n > 12000 then break end
-        if d:IsA("BasePart") and nameHas(d.Name, words) then
-            local char = LP.Character
-            if not (char and d:IsDescendantOf(char)) then
-                table.insert(out, d)
-                if #out > 60 then break end
-            end
-        end
-    end
-    return out
-end
-
-local function survivors()
-    local out = {}
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= LP then
-            local c = p.Character
-            local h = c and c:FindFirstChildOfClass("Humanoid")
-            local r = c and c:FindFirstChild("HumanoidRootPart")
-            if h and r and h.Health > 0 then table.insert(out, { c, h, r }) end
-        end
-    end
-    return out
-end
-
-local function nearestSurvivor(radius)
-    local root = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
-    if not root then return nil end
-    local best, bd = nil, radius
-    for _, e in ipairs(survivors()) do
-        local d = (e[3].Position - root.Position).Magnitude
-        if d < bd then bd, best = d, e end
-    end
-    return best
 end
 
 local function myChar()
@@ -554,7 +491,7 @@ local function cleanupParts(list)
     end
 end
 
--- ================= авто-функции убийцы =================
+-- ================= крутка 360 =================
 local function speedHum()
     local char = LP.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -564,77 +501,58 @@ local function speedHum()
     return hum, root
 end
 
-local DOWN_FLAGS = { "downed", "isdowned", "knocked", "ragdoll", "isragdoll", "incapacitated",
-                     "dead", "reviving", "unconscious", "lying", "knockdown" }
-
-local function flagIsDown(name)
-    local n = name:lower():gsub("%s", ""):gsub("_", "")
-    for i = 1, #DOWN_FLAGS do
-        if n == DOWN_FLAGS[i] or n:find(DOWN_FLAGS[i], 1, true) then return true end
-    end
-    return false
+local function startSpin()
+    if not S.spinOn or S.spinning then return end
+    local hum, root = speedHum()
+    if not hum or not root then return end
+    S.spinning = true
+    S.spinCenter = root.Position
+    S.spinAngle = 0
+    S.spinBaseWS = hum.WalkSpeed
+    S.spinAuto = hum.AutoRotate
+    pcall(function()
+        hum.WalkSpeed = 0
+        hum.AutoRotate = false
+        hum:ChangeState(Enum.HumanoidStateType.Running)
+    end)
 end
 
-local function downedNow(char, hum)
-    if not hum then return false end
-    if hum.PlatformStand then return true end
-    if hum.Health <= 0 then return true end
-    if hum.MaxHealth > 0 and hum.Health <= hum.MaxHealth * 0.08 then return true end
-    for _, inst in ipairs({ char, hum }) do
-        for _, a in ipairs(inst:GetAttributes()) do
-            if type(a) == "string" and flagIsDown(a) then
-                if inst:GetAttribute(a) == true then return true end
-            end
-        end
-        for _, c in ipairs(inst:GetChildren()) do
-            if c:IsA("BoolValue") and c.Value and flagIsDown(c.Name) then return true end
-        end
+local function stopSpin()
+    if not S.spinning then return end
+    S.spinning = false
+    S.spinCenter = nil
+    local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+    if hum then
+        pcall(function()
+            hum.WalkSpeed = S.spinBaseWS or 16
+            hum.AutoRotate = S.spinAuto ~= false
+            hum:Move(Vector3.zero, false)
+        end)
     end
-    local st = hum:GetState()
-    if st == Enum.HumanoidStateType.Physics or st == Enum.HumanoidStateType.FallingDown then return true end
-    return false
 end
 
-task.spawn(function()
-    while true do
-        task.wait(0.14)
-        local hum, root = speedHum()
-        if hum and root then
-            if S.parryOn then
-                if nearestSurvivor(S.parryRadius) then press(S.parryKey) end
-            end
-            if S.carryOn then
-                local e = nearestSurvivor(9)
-                if e and downedNow(e[1], e[2]) then press(S.carryKey) end
-            end
-            if S.hookOn then
-                local e = nearestSurvivor(9)
-                if e then
-                    local root2 = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
-                    if root2 then
-                        local hooks = worldParts(HOOK_WORDS)
-                        local near = false
-                        for _, h in ipairs(hooks) do
-                            if (h.Position - root2.Position).Magnitude < 14 then near = true break end
-                        end
-                        if near then press(S.hookKey) end
-                    end
-                end
-            end
-            if S.auraOn then
-                local e = nearestSurvivor(S.auraRadius)
-                if e then
-                    local t = e[3].Position
-                    pcall(function()
-                        hum.AutoRotate = false
-                        root.CFrame = CFrame.lookAt(root.Position, Vector3.new(t.X, root.Position.Y, t.Z))
-                    end)
-                    click()
-                end
-            end
-        end
-    end
+local function spinStep(dt)
+    if not S.spinning then return end
+    local hum, root = speedHum()
+    if not hum or not root or not S.spinCenter then stopSpin() return end
+
+    S.spinAngle = S.spinAngle + math.rad(S.spinSpeed) * dt * S.spinDir
+
+    local c = S.spinCenter
+    local sx, sz = math.cos(S.spinAngle), math.sin(S.spinAngle)
+    local y = root.Position.Y
+    local pos = Vector3.new(c.X + sx * S.spinRadius, y, c.Z + sz * S.spinRadius)
+    local tan = Vector3.new(-sz * S.spinDir, 0, sx * S.spinDir)
+
+    pcall(function()
+        root.CFrame = CFrame.lookAt(pos, pos + tan)
+    end)
+end
+
+local spinBound = pcall(function()
+    RunS:BindToRenderStep("SVDSpin", Enum.RenderPriority.Last.Value - 3, spinStep)
 end)
+if not spinBound then track(RunS.RenderStepped:Connect(spinStep)) end
 
 -- ================= камера =================
 local function applyFov()
@@ -998,6 +916,7 @@ local function watchChar(char)
     if hum then
         track(hum:GetPropertyChangedSignal("RigType"):Connect(function() task.defer(enforce) end))
         track(hum.Died:Connect(function()
+            S.spinning = false
             for _, d in ipairs({ 0.3, 0.8 }) do task.delay(d, enforce) end
         end))
     end
@@ -1252,6 +1171,26 @@ end
 local function bindCamKey()
     bindAction("SVDCam", function() return S.camKey end, function()
         if S.setThird then S.setThird(not S.third) else applyThird(not S.third) end
+    end)
+end
+
+local function bindSpin()
+    pcall(function() CAS:UnbindAction("SVDSpin") end)
+    if not S.spinOn then return end
+    pcall(function()
+        CAS:BindActionAtPriority("SVDSpin", function(_, state, input)
+            if UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
+            if S.capturing then return Enum.ContextActionResult.Pass end
+            if input.KeyCode ~= S.spinKey then return Enum.ContextActionResult.Pass end
+            if state == Enum.UserInputState.Begin then
+                startSpin()
+                return Enum.ContextActionResult.Sink
+            elseif state == Enum.UserInputState.End or state == Enum.UserInputState.Cancel then
+                stopSpin()
+                return Enum.ContextActionResult.Sink
+            end
+            return Enum.ContextActionResult.Pass
+        end, false, Enum.ContextActionPriority.High.Value, S.spinKey)
     end)
 end
 
@@ -1617,57 +1556,30 @@ local function build()
         b.MouseLeave:Connect(function() tw(b, 0.12, { BackgroundColor3 = CARD, TextColor3 = TXT }) end)
     end
 
-    -- УБИЙЦА
-    S.panel = S.pages.kill
-    section("парирование")
-    S.setParry = row("Auto Parry", S.parryOn, function(v)
-        S.parryOn = v
-        status(v and "parry вкл" or "parry выкл")
+    -- МУВМЕНТ
+    S.panel = S.pages.move
+    section("крутка 360")
+    S.setSpin = row("360 (удерживать)", S.spinOn, function(v)
+        S.spinOn = v
+        if not v then stopSpin() end
+        bindSpin()
+        status(v and "360 вкл" or "360 выкл")
     end)
-    slider("Радиус", 4, 25, S.parryRadius, function(v) S.parryRadius = v end, 1)
-    local parBtn = button("Клавиша парирования: " .. S.parryKey.Name, function()
-        parBtn.Text = "нажми клавишу..."
+    slider("Радиус", 1, 12, S.spinRadius, function(v) S.spinRadius = v end, 0.5, function(v) return string.format("%.1f", v) end)
+    slider("Скорость", 180, 1080, S.spinSpeed, function(v) S.spinSpeed = v end, 20)
+    S.setSpinDir = row("Против часовой", S.spinDir == -1, function(v)
+        S.spinDir = v and -1 or 1
+        status(v and "крутка влево" or "крутка вправо")
+    end, 26)
+    local spinBtn = button("Клавиша крутки: " .. S.spinKey.Name, function()
+        spinBtn.Text = "нажми клавишу..."
         captureKey(function(k)
-            S.parryKey = k
-            parBtn.Text = "Клавиша парирования: " .. k.Name
-            status("парирование на " .. k.Name)
+            S.spinKey = k
+            spinBtn.Text = "Клавиша крутки: " .. k.Name
+            bindSpin()
+            status("крутка на " .. k.Name)
         end)
     end)
-
-    section("захват")
-    S.setCarry = row("Auto Carry", S.carryOn, function(v)
-        S.carryOn = v
-        status(v and "carry вкл" or "carry выкл")
-    end)
-    local carBtn = button("Клавиша подбора: " .. S.carryKey.Name, function()
-        carBtn.Text = "нажми клавишу..."
-        captureKey(function(k)
-            S.carryKey = k
-            carBtn.Text = "Клавиша подбора: " .. k.Name
-            status("подбор на " .. k.Name)
-        end)
-    end)
-    S.setHook = row("Auto Hook", S.hookOn, function(v)
-        S.hookOn = v
-        status(v and "hook вкл" or "hook выкл")
-    end)
-    local hookBtn = button("Клавиша крюка: " .. S.hookKey.Name, function()
-        hookBtn.Text = "нажми клавишу..."
-        captureKey(function(k)
-            S.hookKey = k
-            hookBtn.Text = "Клавиша крюка: " .. k.Name
-            status("крюк на " .. k.Name)
-        end)
-    end)
-
-    section("атака")
-    S.setAura = row("Kill Aura", S.auraOn, function(v)
-        S.auraOn = v
-        local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
-        if not v and hum then pcall(function() hum.AutoRotate = true end) end
-        status(v and "аура вкл" or "аура выкл")
-    end)
-    slider("Радиус", 4, 30, S.auraRadius, function(v) S.auraRadius = v end, 1)
 
     -- КАМЕРА
     S.panel = S.pages.cam
@@ -1721,8 +1633,10 @@ local function build()
 
     S.gui.Destroying:Connect(function()
         pcall(function() RunS:UnbindFromRenderStep("SVDEnforce") end)
+        pcall(function() RunS:UnbindFromRenderStep("SVDSpin") end)
         pcall(function() CAS:UnbindAction("SVDMenu") end)
         pcall(function() CAS:UnbindAction("SVDCam") end)
+        pcall(function() CAS:UnbindAction("SVDSpin") end)
         if S.partsFolder then
             for _, o in ipairs(S.partsFolder:GetChildren()) do pcall(function() o:Destroy() end) end
         end
