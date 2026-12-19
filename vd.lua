@@ -89,7 +89,8 @@ local CONFIG = {
 }
 
 local KILLER_WORDS = { "killer", "murder", "monster", "maniac", "hunter", "boss", "entity",
-                       "stalker", "slasher", "nemesis", "beast" }
+                       "stalker", "slasher", "nemesis", "beast", "assassin", "brute",
+                       "psycho", "butcher", "fiend", "demon", "creature", "mutant" }
 
 local status
 
@@ -101,10 +102,11 @@ local S = {
     enfAcc = 0, bound = false, unlocked = false,
 
     menuKey = Enum.KeyCode.Z, camKey = Enum.KeyCode.X,
+    spinKey = Enum.KeyCode.C, dashKey = Enum.KeyCode.V,
 
     espColor = Color3.fromRGB(150, 180, 205), espFill = 0.55,
     npcColor = Color3.fromRGB(235, 85, 85),
-    killerSet = setmetatable({}, { __mode = "k" }), killerAt = 0, markAt = 0,
+    killerSet = setmetatable({}, { __mode = "k" }), killerAt = 0,
 
     ntsInstant = false, ntsMul = 1, ntsMulSet = nil,
     spdMul = 1.12, spdSet = nil,
@@ -112,6 +114,14 @@ local S = {
     catchMul = 0, catchUntil = 0,
     lastPos = nil, lastT = 0, snapAt = 0, snapTotal = 0, holdUntil = 0,
     measAcc = 0, measT = 0, meterLabel = nil,
+
+    baseSpeed = nil, lastWrite = nil, foreignVal = nil, foreignCount = 0,
+
+    dashDir = Vector3.new(0, 0, -1), dashUntil = 0, dashCdUntil = 0,
+    dashMul = 3.5, dashDur = 0.18, dashCd = 1.2,
+
+    spinDir = 1, spinDur = 0.45, spinStart = 0, spinUntil = 0, spinPrevAuto = true,
+    spinBase = CFrame.new(),
 
     bright = 0, gamma = 0, setBright = nil, setGamma = nil,
     oldSaved = nil,
@@ -131,8 +141,6 @@ local S = {
     setHeadless = nil, setKor = nil, setForce = nil, setThird = nil, setBoost = nil,
     setEsp = nil, setEspKiller = nil, setNts = nil, setNtsInstant = nil,
     setSpeedUp = nil, setOldLight = nil,
-
-    markNearest = nil,
 }
 
 local TABS = {
@@ -333,52 +341,13 @@ local function refreshEsp()
     if CONFIG.esp then
         for _, p in ipairs(Players:GetPlayers()) do
             local c = p.Character
-            if c and c:FindFirstChild("Head") then pcall(applyEsp, c, true, nil) end
+            if c and c:FindFirstChild("Head") and not S.killerSet[c] then
+                pcall(applyEsp, c, true, nil)
+            end
         end
     end
     if CONFIG.espKiller then
         for _, m in ipairs(killerTargets()) do pcall(applyEsp, m, true, S.npcColor) end
-    end
-end
-
-S.markNearest = function()
-    local now = os.clock()
-    if now - S.markAt < 0.2 then return end
-    S.markAt = now
-    local char = LP.Character
-    local root = char and char:FindFirstChild("HumanoidRootPart")
-    if not root then return end
-
-    local best, bd = nil, 250
-    local seen = {}
-
-    local function consider(m)
-        if not m or seen[m] then return end
-        seen[m] = true
-        if m == char or isPlayerChar(m) then return end
-        local hum = m:FindFirstChildOfClass("Humanoid")
-        if not hum or hum.Health <= 0 then return end
-        local r = m:FindFirstChild("HumanoidRootPart") or m:FindFirstChild("Head")
-        if not r or not r:IsA("BasePart") then return end
-        local d = (r.Position - root.Position).Magnitude
-        if d < bd then bd, best = d, m end
-    end
-
-    for _, m in ipairs(WS:GetChildren()) do
-        if m:IsA("Model") then consider(m)
-        elseif m:IsA("Folder") or m:IsA("Model") then
-            for _, c in ipairs(m:GetChildren()) do if c:IsA("Model") then consider(c) end end
-        end
-    end
-
-    if best then
-        S.killerSet[best] = true
-        CONFIG.espKiller = true
-        if S.setEspKiller then S.setEspKiller(true) else refreshEsp() end
-        refreshEsp()
-        status("помечен: " .. best.Name .. string.format(" (%.0f studs)", bd), OK)
-    else
-        status("рядом никого", WARN)
     end
 end
 
@@ -574,6 +543,14 @@ local function snapDetect(root)
     S.lastT = now
 end
 
+local function restoreSpeed()
+    local c = LP.Character
+    local h = c and c:FindFirstChildOfClass("Humanoid")
+    if h and S.baseSpeed then pcall(function() h.WalkSpeed = S.baseSpeed end) end
+    S.lastWrite = nil
+    S.eff = 1
+end
+
 local function setSpeedUp(on)
     CONFIG.speedUp = on
     S.eff = 1
@@ -584,6 +561,44 @@ local function setSpeedUp(on)
     S.snapTotal = 0
     S.lastPos = nil
     S.lastDrop = os.clock()
+    if not on then pcall(restoreSpeed) end
+end
+
+local function flatDir(v)
+    local f = Vector3.new(v.X, 0, v.Z)
+    if f.Magnitude < 0.01 then return nil end
+    return f.Unit
+end
+
+local function doDash()
+    if not S.unlocked then return end
+    local now = os.clock()
+    if now < S.dashCdUntil then return end
+    local hum, root = moveHum()
+    if not hum or not root then return end
+    local dir = flatDir(hum.MoveDirection)
+    if not dir then
+        local cam = WS.CurrentCamera
+        dir = cam and flatDir(cam.CFrame.LookVector) or flatDir(root.CFrame.LookVector)
+    end
+    if not dir then return end
+    S.dashDir = dir
+    S.dashUntil = now + S.dashDur
+    S.dashCdUntil = now + S.dashDur + S.dashCd
+    status(string.format("дэш · %.1f c кд", S.dashCd), ACC2)
+end
+
+local function doSpin()
+    if not S.unlocked then return end
+    local now = os.clock()
+    if now < S.spinUntil then return end
+    local hum, root = moveHum()
+    if not hum or not root then return end
+    S.spinPrevAuto = hum.AutoRotate
+    pcall(function() hum.AutoRotate = false end)
+    S.spinBase = root.CFrame.Rotation
+    S.spinStart = now
+    S.spinUntil = now + S.spinDur
 end
 
 local function driveStep(dt)
@@ -591,19 +606,42 @@ local function driveStep(dt)
     local hum, root = moveHum()
     if not hum or not root then return end
 
+    local now = os.clock()
+
     if S.lastPos then
         S.measAcc = S.measAcc + (root.Position - S.lastPos).Magnitude
         S.measT = S.measT + dt
     end
     pcall(snapDetect, root)
 
-    local now = os.clock()
+    local cur = hum.WalkSpeed
+    if S.baseSpeed == nil then S.baseSpeed = cur end
+    if S.lastWrite and math.abs(cur - S.lastWrite) > 0.25 then
+        if S.foreignVal and math.abs(cur - S.foreignVal) < 0.01 then
+            S.foreignCount = S.foreignCount + 1
+        else
+            S.foreignVal = cur
+            S.foreignCount = 1
+        end
+        if S.foreignCount >= 14 and math.abs(cur - S.baseSpeed) > 0.25 then
+            S.baseSpeed = cur
+            S.foreignCount = 0
+            S.foreignVal = nil
+        end
+    else
+        S.foreignCount = 0
+        S.foreignVal = nil
+    end
+
+    local dir = flatDir(hum.MoveDirection)
+    local dashing = now < S.dashUntil
+    local spinning = now < S.spinUntil
 
     if CONFIG.speedUp then
         if S.catchUntil <= now and S.catchMul > 0 then
             S.catchMul = math.max(0, S.catchMul - 0.35 * dt)
         end
-        if hum.MoveDirection.Magnitude > 0.05 then
+        if dir then
             local goal = S.spdMul + S.catchMul
             local rate = math.max(1.4, (goal - 1) * 6)
             if S.eff < goal then
@@ -617,25 +655,42 @@ local function driveStep(dt)
             S.eff = 1
             S.catchMul = 0
         end
+    else
+        S.eff = 1
     end
 
-    local md = hum.MoveDirection
-    if md.Magnitude < 0.05 then return end
-    local dir = md.Unit
-    local mul = 1
-    if CONFIG.speedUp then mul = math.max(mul, S.eff) end
-    if CONFIG.noTurnSlow then mul = math.max(mul, S.ntsMul) end
-    if not CONFIG.noTurnSlow and mul <= 1.001 then return end
+    local mul
+    if dashing then
+        mul = S.dashMul
+    else
+        mul = 1
+        if CONFIG.speedUp then mul = S.eff end
+        if CONFIG.noTurnSlow then mul = math.max(mul, S.ntsMul) end
+    end
 
-    if CONFIG.noTurnSlow and S.ntsInstant and hum.AutoRotate then
+    local target = (S.baseSpeed or 16) * mul
+    if math.abs(cur - target) > 0.02 then
+        pcall(function() hum.WalkSpeed = target end)
+    end
+    S.lastWrite = target
+
+    if CONFIG.noTurnSlow and S.ntsInstant and hum.AutoRotate and dir and not spinning then
         local p = root.Position
         pcall(function() root.CFrame = CFrame.lookAt(p, p + dir) end)
     end
-    local spd = hum.WalkSpeed * mul
-    local v = root.AssemblyLinearVelocity
-    pcall(function()
-        root.AssemblyLinearVelocity = Vector3.new(dir.X * spd, v.Y, dir.Z * spd)
-    end)
+
+    if spinning then
+        local p = math.clamp((now - S.spinStart) / math.max(S.spinDur, 0.01), 0, 1)
+        local e = p * p * (3 - 2 * p)
+        local a = e * math.pi * 2 * S.spinDir
+        local roll = math.sin(p * math.pi) * 0.14 * S.spinDir
+        pcall(function()
+            root.CFrame = CFrame.new(root.Position) * S.spinBase * CFrame.Angles(roll, a, 0)
+        end)
+    elseif S.spinUntil > 0 then
+        S.spinUntil = 0
+        pcall(function() hum.AutoRotate = S.spinPrevAuto end)
+    end
 end
 
 local driveBound = pcall(function()
@@ -644,18 +699,13 @@ end)
 if not driveBound then track(RunS.RenderStepped:Connect(driveStep)) end
 
 track(RunS.Heartbeat:Connect(function()
-    if not S.unlocked or not CONFIG.speedUp then return end
-    if S.eff <= 1.001 then return end
-    local hum, root = moveHum()
-    if not hum or not root then return end
-    local md = hum.MoveDirection
-    if md.Magnitude < 0.05 then return end
-    local dir = md.Unit
-    local spd = hum.WalkSpeed * S.eff
-    local v = root.AssemblyLinearVelocity
-    pcall(function()
-        root.AssemblyLinearVelocity = Vector3.new(dir.X * spd, v.Y, dir.Z * spd)
-    end)
+    if not S.unlocked then return end
+    if S.spinUntil > 0 and os.clock() > S.spinUntil + 0.25 then
+        S.spinUntil = 0
+        local c = LP.Character
+        local h = c and c:FindFirstChildOfClass("Humanoid")
+        if h then pcall(function() h.AutoRotate = true end) end
+    end
 end))
 
 local function applyFov()
@@ -1028,7 +1078,9 @@ local function enforce()
     if CONFIG.esp then
         for _, p in ipairs(Players:GetPlayers()) do
             local c = p.Character
-            if c and c:FindFirstChild("Head") then pcall(applyEsp, c, true, nil) end
+            if c and c:FindFirstChild("Head") and not S.killerSet[c] then
+                pcall(applyEsp, c, true, nil)
+            end
         end
     end
     if CONFIG.espKiller then
@@ -1074,6 +1126,14 @@ local function watchChar(char)
     S.catchUntil = 0
     S.catchMul = 0
     S.eff = 1
+    S.spinUntil = 0
+    S.dashUntil = 0
+    S.baseSpeed = nil
+    S.lastWrite = nil
+    S.foreignVal = nil
+    S.foreignCount = 0
+    local h0 = char:FindFirstChildOfClass("Humanoid")
+    if h0 then S.baseSpeed = h0.WalkSpeed end
     enforce()
     for _, d in ipairs({ 0.2, 0.5, 0.9, 1.5, 2.5 }) do task.delay(d, enforce) end
 
@@ -1098,6 +1158,9 @@ local function watchChar(char)
             S.lastPos = nil
             S.eff = 1
             S.catchMul = 0
+            S.spinUntil = 0
+            S.dashUntil = 0
+            S.lastWrite = nil
             for _, d in ipairs({ 0.3, 0.8 }) do task.delay(d, enforce) end
         end))
     end
@@ -1124,8 +1187,8 @@ task.spawn(function()
                 local m = 0
                 if S.measT > 0 then m = S.measAcc / S.measT end
                 S.measAcc, S.measT = 0, 0
-                S.meterLabel.Text = string.format("факт %.1f st/s · цель %d%% · догон +%d%% · откатов %d",
-                    m, math.floor(S.spdMul * 100), math.floor(S.catchMul * 100), S.snapTotal)
+                S.meterLabel.Text = string.format("факт %.1f st/s · цель %d%% · база %.1f · откатов %d",
+                    m, math.floor(S.spdMul * 100), S.baseSpeed or 0, S.snapTotal)
             else
                 S.meterLabel.Text = "выкл"
             end
@@ -1381,13 +1444,9 @@ local function bindCamKey()
     end)
 end
 
-local function bindMarkKey()
-    track(UIS.InputBegan:Connect(function(input, gp)
-        if gp then return end
-        if input.UserInputType ~= Enum.UserInputType.MouseButton4 then return end
-        if UIS:GetFocusedTextBox() then return end
-        if S.markNearest then S.markNearest() end
-    end))
+local function bindMoveKeys()
+    bindAction("SVDSpin", function() return S.spinKey end, function() doSpin() end)
+    bindAction("SVDDash", function() return S.dashKey end, function() doDash() end)
 end
 
 local function build()
@@ -1626,10 +1685,8 @@ local function build()
         bs.Thickness = 1
         b.MouseButton1Click:Connect(function()
             S.espColor = sc[2]
-            CONFIG.esp = true
-            if S.setEsp then S.setEsp(true) else refreshEsp() end
             refreshEsp()
-            status("цвет esp игроков: " .. sc[1])
+            status(CONFIG.esp and ("цвет игроков: " .. sc[1]) or ("цвет игроков: " .. sc[1] .. " · тумблер выкл"), CONFIG.esp and nil or WARN)
         end)
         b.MouseEnter:Connect(function() bs.Color = ACC2 end)
         b.MouseLeave:Connect(function() bs.Color = LINE end)
@@ -1645,10 +1702,7 @@ local function build()
         refreshEsp()
         status(v and "esp киллера вкл" or "esp киллера выкл")
     end)
-    button("Пометить киллера (ближайший)", function()
-        if S.markNearest then S.markNearest() end
-    end)
-    hint("горячая клавиша: боковая кнопка мыши 4")
+    hint("киллер ищется автоматически по имени модели")
 
     local npcWrap = Instance.new("Frame")
     npcWrap.Size = UDim2.new(1, -16, 0, 26)
@@ -1677,10 +1731,8 @@ local function build()
         bs.Thickness = 1
         b.MouseButton1Click:Connect(function()
             S.npcColor = sc[2]
-            CONFIG.espKiller = true
-            if S.setEspKiller then S.setEspKiller(true) else refreshEsp() end
             refreshEsp()
-            status("цвет киллера: " .. sc[1])
+            status(CONFIG.espKiller and ("цвет киллера: " .. sc[1]) or ("цвет киллера: " .. sc[1] .. " · тумблер выкл"), CONFIG.espKiller and nil or WARN)
         end)
         b.MouseEnter:Connect(function() bs.Color = ACC2 end)
         b.MouseLeave:Connect(function() bs.Color = LINE end)
@@ -1736,6 +1788,7 @@ local function build()
     S.meterLabel.TextXAlignment = Enum.TextXAlignment.Left
     S.meterLabel.Text = "выкл"
     S.meterLabel.Parent = S.panel
+    hint("скорость идёт через WalkSpeed — сервер не реконсилит позицию")
 
     button("Сбросить множитель", function()
         S.spdMul = 1.12
@@ -1746,6 +1799,18 @@ local function build()
         if S.spdSet then S.spdSet(112) end
         status("множитель сброшен")
     end)
+
+    section("дэш")
+    button("Дэш вперёд", function() doDash() end, true)
+    hint("клавиша V · без движения рывок идёт по камере")
+    slider("Сила дэша", 150, 600, math.floor(S.dashMul * 100), function(v) S.dashMul = v / 100 end, 25, function(v) return tostring(v) .. "%" end)
+    slider("Перезарядка", 30, 300, math.floor(S.dashCd * 100), function(v) S.dashCd = v / 100 end, 10, function(v) return string.format("%.1f c", v / 100) end)
+
+    section("360")
+    button("Кручение 360", function() doSpin() end, true)
+    hint("клавиша C · плавный разгон и торможение, от текущего направления")
+    slider("Длительность", 25, 90, math.floor(S.spinDur * 100), function(v) S.spinDur = v / 100 end, 5, function(v) return string.format("%.2f c", v / 100) end)
+    row("Против часовой", S.spinDir < 0, function(v) S.spinDir = v and -1 or 1 end, 26)
 
     section("разворот")
     S.setNts = row("Отключить замедление на развороте", CONFIG.noTurnSlow, function(v)
@@ -1840,8 +1905,11 @@ local function build()
         pcall(function() RunS:UnbindFromRenderStep("SVDDrive") end)
         pcall(function() CAS:UnbindAction("SVDMenu") end)
         pcall(function() CAS:UnbindAction("SVDCam") end)
+        pcall(function() CAS:UnbindAction("SVDSpin") end)
+        pcall(function() CAS:UnbindAction("SVDDash") end)
         pcall(function() if CONFIG.oldLight then applyOldLight(false) end end)
         pcall(applyGamma)
+        pcall(restoreSpeed)
         if S.partsFolder then
             for _, o in ipairs(S.partsFolder:GetChildren()) do pcall(function() o:Destroy() end) end
         end
@@ -1944,7 +2012,7 @@ local function showLock()
                 setOpen(true)
                 bindMenu()
                 bindCamKey()
-                bindMarkKey()
+                bindMoveKeys()
                 for _, d in ipairs({ 0.05, 0.3, 0.8 }) do task.delay(d, enforce) end
             end)
         else
@@ -1974,7 +2042,7 @@ if okBuild then
         S.unlocked = true
         bindMenu()
         bindCamKey()
-        bindMarkKey()
+        bindMoveKeys()
     end
 end
 
