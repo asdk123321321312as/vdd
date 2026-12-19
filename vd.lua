@@ -101,8 +101,11 @@ local S = {
     savedMesh = setmetatable({}, { __mode = "k" }), watched = setmetatable({}, { __mode = "k" }),
     enfAcc = 0, bound = false, unlocked = false,
 
-    menuKey = Enum.KeyCode.Z, camKey = Enum.KeyCode.X,
-    spinKey = Enum.KeyCode.C, dashKey = Enum.KeyCode.V,
+    keys = {
+        menu = Enum.KeyCode.Z, cam = Enum.KeyCode.X, dash = Enum.KeyCode.V,
+        speed = Enum.KeyCode.B, esp = Enum.KeyCode.N, killer = Enum.KeyCode.M,
+    },
+    keyRefresh = {}, capture = nil,
 
     espColor = Color3.fromRGB(150, 180, 205), espFill = 0.55,
     npcColor = Color3.fromRGB(235, 85, 85),
@@ -115,13 +118,10 @@ local S = {
     lastPos = nil, lastT = 0, snapAt = 0, snapTotal = 0, holdUntil = 0,
     measAcc = 0, measT = 0, meterLabel = nil,
 
-    baseSpeed = nil, lastWrite = nil, foreignVal = nil, foreignCount = 0,
+    baseSpeed = nil, lastWrite = nil, ctrl = false,
 
-    dashDir = Vector3.new(0, 0, -1), dashUntil = 0, dashCdUntil = 0,
-    dashMul = 3.5, dashDur = 0.18, dashCd = 1.2,
-
-    spinDir = 1, spinDur = 0.45, spinStart = 0, spinUntil = 0, spinPrevAuto = true,
-    spinBase = CFrame.new(),
+    dashDir = Vector3.new(0, 0, -1), dashStart = 0, dashUntil = 0, dashCdUntil = 0,
+    dashMul = 2.5, dashDur = 0.2, dashCd = 1.2,
 
     bright = 0, gamma = 0, setBright = nil, setGamma = nil,
     oldSaved = nil,
@@ -150,6 +150,7 @@ local TABS = {
     { id = "cam",  label = "Камера" },
     { id = "gfx",  label = "Графика" },
     { id = "fps",  label = "FPS" },
+    { id = "keys", label = "Клавиши" },
     { id = "old",  label = "olddbd" },
 }
 
@@ -547,6 +548,7 @@ local function restoreSpeed()
     local c = LP.Character
     local h = c and c:FindFirstChildOfClass("Humanoid")
     if h and S.baseSpeed then pcall(function() h.WalkSpeed = S.baseSpeed end) end
+    S.ctrl = false
     S.lastWrite = nil
     S.eff = 1
 end
@@ -582,23 +584,12 @@ local function doDash()
         dir = cam and flatDir(cam.CFrame.LookVector) or flatDir(root.CFrame.LookVector)
     end
     if not dir then return end
+    if S.baseSpeed == nil then S.baseSpeed = hum.WalkSpeed end
     S.dashDir = dir
+    S.dashStart = now
     S.dashUntil = now + S.dashDur
     S.dashCdUntil = now + S.dashDur + S.dashCd
     status(string.format("дэш · %.1f c кд", S.dashCd), ACC2)
-end
-
-local function doSpin()
-    if not S.unlocked then return end
-    local now = os.clock()
-    if now < S.spinUntil then return end
-    local hum, root = moveHum()
-    if not hum or not root then return end
-    S.spinPrevAuto = hum.AutoRotate
-    pcall(function() hum.AutoRotate = false end)
-    S.spinBase = root.CFrame.Rotation
-    S.spinStart = now
-    S.spinUntil = now + S.spinDur
 end
 
 local function driveStep(dt)
@@ -615,27 +606,21 @@ local function driveStep(dt)
     pcall(snapDetect, root)
 
     local cur = hum.WalkSpeed
-    if S.baseSpeed == nil then S.baseSpeed = cur end
-    if S.lastWrite and math.abs(cur - S.lastWrite) > 0.25 then
-        if S.foreignVal and math.abs(cur - S.foreignVal) < 0.01 then
-            S.foreignCount = S.foreignCount + 1
-        else
-            S.foreignVal = cur
-            S.foreignCount = 1
-        end
-        if S.foreignCount >= 14 and math.abs(cur - S.baseSpeed) > 0.25 then
-            S.baseSpeed = cur
-            S.foreignCount = 0
-            S.foreignVal = nil
-        end
-    else
-        S.foreignCount = 0
-        S.foreignVal = nil
+    if not S.ctrl then
+        S.baseSpeed = cur
+        S.lastWrite = cur
+    elseif S.lastWrite and math.abs(cur - S.lastWrite) > 0.25 then
+        S.baseSpeed = cur
     end
+    if not S.baseSpeed then S.baseSpeed = cur end
 
     local dir = flatDir(hum.MoveDirection)
     local dashing = now < S.dashUntil
-    local spinning = now < S.spinUntil
+    local dashE = 0
+    if dashing then
+        local p = math.clamp((now - S.dashStart) / math.max(S.dashDur, 0.01), 0, 1)
+        dashE = math.sin(p * math.pi)
+    end
 
     if CONFIG.speedUp then
         if S.catchUntil <= now and S.catchMul > 0 then
@@ -659,37 +644,42 @@ local function driveStep(dt)
         S.eff = 1
     end
 
-    local mul
+    local mul = 0
+    local want = false
     if dashing then
-        mul = S.dashMul
-    else
-        mul = 1
-        if CONFIG.speedUp then mul = S.eff end
-        if CONFIG.noTurnSlow then mul = math.max(mul, S.ntsMul) end
+        want = true
+        mul = 1 + (S.dashMul - 1) * dashE
+    end
+    if CONFIG.speedUp then
+        want = true
+        mul = math.max(mul, S.eff)
+    end
+    if CONFIG.noTurnSlow then
+        want = true
+        mul = math.max(mul, S.ntsMul)
     end
 
-    local target = (S.baseSpeed or 16) * mul
-    if math.abs(cur - target) > 0.02 then
-        pcall(function() hum.WalkSpeed = target end)
+    if want then
+        local target = (S.baseSpeed or 16) * math.max(mul, 1)
+        if math.abs(cur - target) > 0.02 then
+            pcall(function() hum.WalkSpeed = target end)
+        end
+        S.ctrl = true
+        S.lastWrite = target
+    elseif S.ctrl then
+        pcall(function() hum.WalkSpeed = S.baseSpeed end)
+        S.ctrl = false
+        S.lastWrite = S.baseSpeed
     end
-    S.lastWrite = target
 
-    if CONFIG.noTurnSlow and S.ntsInstant and hum.AutoRotate and dir and not spinning then
+    if dashing and not dir then
+        local step = (S.baseSpeed or 16) * S.dashMul * dashE * dt
+        pcall(function() root.CFrame = root.CFrame + S.dashDir * step end)
+    end
+
+    if CONFIG.noTurnSlow and S.ntsInstant and hum.AutoRotate and dir then
         local p = root.Position
         pcall(function() root.CFrame = CFrame.lookAt(p, p + dir) end)
-    end
-
-    if spinning then
-        local p = math.clamp((now - S.spinStart) / math.max(S.spinDur, 0.01), 0, 1)
-        local e = p * p * (3 - 2 * p)
-        local a = e * math.pi * 2 * S.spinDir
-        local roll = math.sin(p * math.pi) * 0.14 * S.spinDir
-        pcall(function()
-            root.CFrame = CFrame.new(root.Position) * S.spinBase * CFrame.Angles(roll, a, 0)
-        end)
-    elseif S.spinUntil > 0 then
-        S.spinUntil = 0
-        pcall(function() hum.AutoRotate = S.spinPrevAuto end)
     end
 end
 
@@ -697,16 +687,6 @@ local driveBound = pcall(function()
     RunS:BindToRenderStep("SVDDrive", Enum.RenderPriority.Last.Value - 2, driveStep)
 end)
 if not driveBound then track(RunS.RenderStepped:Connect(driveStep)) end
-
-track(RunS.Heartbeat:Connect(function()
-    if not S.unlocked then return end
-    if S.spinUntil > 0 and os.clock() > S.spinUntil + 0.25 then
-        S.spinUntil = 0
-        local c = LP.Character
-        local h = c and c:FindFirstChildOfClass("Humanoid")
-        if h then pcall(function() h.AutoRotate = true end) end
-    end
-end))
 
 local function applyFov()
     local cam = WS.CurrentCamera
@@ -1126,14 +1106,11 @@ local function watchChar(char)
     S.catchUntil = 0
     S.catchMul = 0
     S.eff = 1
-    S.spinUntil = 0
     S.dashUntil = 0
-    S.baseSpeed = nil
+    S.ctrl = false
     S.lastWrite = nil
-    S.foreignVal = nil
-    S.foreignCount = 0
     local h0 = char:FindFirstChildOfClass("Humanoid")
-    if h0 then S.baseSpeed = h0.WalkSpeed end
+    S.baseSpeed = h0 and h0.WalkSpeed or nil
     enforce()
     for _, d in ipairs({ 0.2, 0.5, 0.9, 1.5, 2.5 }) do task.delay(d, enforce) end
 
@@ -1158,8 +1135,8 @@ local function watchChar(char)
             S.lastPos = nil
             S.eff = 1
             S.catchMul = 0
-            S.spinUntil = 0
             S.dashUntil = 0
+            S.ctrl = false
             S.lastWrite = nil
             for _, d in ipairs({ 0.3, 0.8 }) do task.delay(d, enforce) end
         end))
@@ -1434,19 +1411,31 @@ local function bindAction(name, keyRef, handler)
     end)
 end
 
-local function bindMenu()
-    bindAction("SVDMenu", function() return S.menuKey end, function() setOpen() end)
-end
-
-local function bindCamKey()
-    bindAction("SVDCam", function() return S.camKey end, function()
+local ACTIONS = {
+    menu   = { name = "SVDMenu",   label = "Меню",         run = function() setOpen() end },
+    cam    = { name = "SVDCam",    label = "Третье лицо",  run = function()
         if S.setThird then S.setThird(not S.third) else applyThird(not S.third) end
-    end)
+    end },
+    dash   = { name = "SVDDash",   label = "Дэш",          run = function() doDash() end },
+    speed  = { name = "SVDSpeed",  label = "Скорость",     run = function()
+        if S.setSpeedUp then S.setSpeedUp(not CONFIG.speedUp) else setSpeedUp(not CONFIG.speedUp) end
+    end },
+    esp    = { name = "SVDESP",    label = "ESP игроки",   run = function()
+        if S.setEsp then S.setEsp(not CONFIG.esp) else CONFIG.esp = not CONFIG.esp refreshEsp() end
+    end },
+    killer = { name = "SVDKiller", label = "ESP киллер",   run = function()
+        if S.setEspKiller then S.setEspKiller(not CONFIG.espKiller) else CONFIG.espKiller = not CONFIG.espKiller refreshEsp() end
+    end },
+}
+
+local function bindKey(id)
+    local a = ACTIONS[id]
+    if not a then return end
+    bindAction(a.name, function() return S.keys[id] end, a.run)
 end
 
-local function bindMoveKeys()
-    bindAction("SVDSpin", function() return S.spinKey end, function() doSpin() end)
-    bindAction("SVDDash", function() return S.dashKey end, function() doDash() end)
+local function bindAllKeys()
+    for id in pairs(ACTIONS) do bindKey(id) end
 end
 
 local function build()
@@ -1526,7 +1515,7 @@ local function build()
 
     for i, t in ipairs(TABS) do
         local b = Instance.new("TextButton")
-        b.Size = UDim2.new(1, 0, 0, 26)
+        b.Size = UDim2.new(1, 0, 0, 25)
         b.LayoutOrder = i
         b.BackgroundColor3 = SIDE
         b.BorderSizePixel = 0
@@ -1788,7 +1777,7 @@ local function build()
     S.meterLabel.TextXAlignment = Enum.TextXAlignment.Left
     S.meterLabel.Text = "выкл"
     S.meterLabel.Parent = S.panel
-    hint("скорость идёт через WalkSpeed — сервер не реконсилит позицию")
+    hint("shift и спринт игры работают как обычно — множитель идёт от текущей скорости")
 
     button("Сбросить множитель", function()
         S.spdMul = 1.12
@@ -1802,15 +1791,10 @@ local function build()
 
     section("дэш")
     button("Дэш вперёд", function() doDash() end, true)
-    hint("клавиша V · без движения рывок идёт по камере")
+    hint("плавный разгон и торможение, без движения рывок идёт по камере")
     slider("Сила дэша", 150, 600, math.floor(S.dashMul * 100), function(v) S.dashMul = v / 100 end, 25, function(v) return tostring(v) .. "%" end)
+    slider("Длительность", 10, 40, math.floor(S.dashDur * 100), function(v) S.dashDur = v / 100 end, 2, function(v) return string.format("%.2f c", v / 100) end)
     slider("Перезарядка", 30, 300, math.floor(S.dashCd * 100), function(v) S.dashCd = v / 100 end, 10, function(v) return string.format("%.1f c", v / 100) end)
-
-    section("360")
-    button("Кручение 360", function() doSpin() end, true)
-    hint("клавиша C · плавный разгон и торможение, от текущего направления")
-    slider("Длительность", 25, 90, math.floor(S.spinDur * 100), function(v) S.spinDur = v / 100 end, 5, function(v) return string.format("%.2f c", v / 100) end)
-    row("Против часовой", S.spinDir < 0, function(v) S.spinDir = v and -1 or 1 end, 26)
 
     section("разворот")
     S.setNts = row("Отключить замедление на развороте", CONFIG.noTurnSlow, function(v)
@@ -1870,6 +1854,80 @@ local function build()
         status("boost переприменён")
     end)
 
+    S.panel = S.pages.keys
+    section("клавиши")
+    hint("нажми на клавишу справа, затем нажми новую. Esc — отмена")
+    for id in pairs(ACTIONS) do
+        local a = ACTIONS[id]
+        local r = card(26)
+        local l = Instance.new("TextLabel")
+        l.Size = UDim2.new(1, -100, 1, 0)
+        l.Position = UDim2.fromOffset(10, 0)
+        l.BackgroundTransparency = 1
+        l.Font = Enum.Font.GothamMedium
+        l.TextSize = 11
+        l.TextColor3 = TXT
+        l.TextXAlignment = Enum.TextXAlignment.Left
+        l.Text = a.label
+        l.Parent = r
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.fromOffset(78, 18)
+        b.Position = UDim2.new(1, -88, 0.5, -9)
+        b.BackgroundColor3 = CARD2
+        b.BorderSizePixel = 0
+        b.AutoButtonColor = false
+        b.Font = Enum.Font.Code
+        b.TextSize = 11
+        b.TextColor3 = ACC2
+        b.Text = S.keys[id].Name
+        b.Parent = r
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 4)
+        b.MouseButton1Click:Connect(function()
+            S.capture = id
+            b.Text = "нажми…"
+        end)
+        S.keyRefresh[id] = function()
+            if b.Parent then b.Text = S.keys[id].Name end
+        end
+    end
+    button("Сбросить клавиши", function()
+        S.keys.menu = Enum.KeyCode.Z
+        S.keys.cam = Enum.KeyCode.X
+        S.keys.dash = Enum.KeyCode.V
+        S.keys.speed = Enum.KeyCode.B
+        S.keys.esp = Enum.KeyCode.N
+        S.keys.killer = Enum.KeyCode.M
+        for id in pairs(ACTIONS) do
+            if S.keyRefresh[id] then S.keyRefresh[id]() end
+            bindKey(id)
+        end
+        status("клавиши сброшены")
+    end)
+
+    track(UIS.InputBegan:Connect(function(input, gp)
+        if not S.capture then return end
+        if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
+        local id = S.capture
+        S.capture = nil
+        local kc = input.KeyCode
+        if kc == Enum.KeyCode.Escape or kc == Enum.KeyCode.Unknown then
+            if S.keyRefresh[id] then S.keyRefresh[id]() end
+            status("смена клавиши отменена", WARN)
+            return
+        end
+        for otherId, ok in pairs(S.keys) do
+            if otherId ~= id and ok == kc then
+                S.keys[otherId] = S.keys[id]
+                if S.keyRefresh[otherId] then S.keyRefresh[otherId]() end
+                bindKey(otherId)
+            end
+        end
+        S.keys[id] = kc
+        if S.keyRefresh[id] then S.keyRefresh[id]() end
+        bindKey(id)
+        status("клавиша " .. ACTIONS[id].label .. ": " .. kc.Name)
+    end))
+
     S.panel = S.pages.old
     section("свет 2018")
     S.setOldLight = row("Старый свет", CONFIG.oldLight, function(v)
@@ -1903,10 +1961,7 @@ local function build()
     S.gui.Destroying:Connect(function()
         pcall(function() RunS:UnbindFromRenderStep("SVDEnforce") end)
         pcall(function() RunS:UnbindFromRenderStep("SVDDrive") end)
-        pcall(function() CAS:UnbindAction("SVDMenu") end)
-        pcall(function() CAS:UnbindAction("SVDCam") end)
-        pcall(function() CAS:UnbindAction("SVDSpin") end)
-        pcall(function() CAS:UnbindAction("SVDDash") end)
+        for _, a in pairs(ACTIONS) do pcall(function() CAS:UnbindAction(a.name) end) end
         pcall(function() if CONFIG.oldLight then applyOldLight(false) end end)
         pcall(applyGamma)
         pcall(restoreSpeed)
@@ -2010,9 +2065,7 @@ local function showLock()
             task.delay(0.18, function()
                 pcall(function() g:Destroy() end)
                 setOpen(true)
-                bindMenu()
-                bindCamKey()
-                bindMoveKeys()
+                bindAllKeys()
                 for _, d in ipairs({ 0.05, 0.3, 0.8 }) do task.delay(d, enforce) end
             end)
         else
@@ -2040,9 +2093,7 @@ if okBuild then
     local okLock = pcall(showLock)
     if not okLock then
         S.unlocked = true
-        bindMenu()
-        bindCamKey()
-        bindMoveKeys()
+        bindAllKeys()
     end
 end
 
