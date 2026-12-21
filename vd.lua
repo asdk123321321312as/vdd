@@ -8,6 +8,7 @@ local WS      = game:GetService("Workspace")
 local HS      = game:GetService("HttpService")
 local CS      = game:GetService("CollectionService")
 local TS      = game:GetService("TweenService")
+local RSS     = game:GetService("ReplicatedStorage")
 
 local LP     = Players.LocalPlayer
 local Camera = WS.CurrentCamera
@@ -19,30 +20,30 @@ local Drawing = rawget(getfenv(0), "Drawing") or Drawing
 -- FEATURES
 ---------------------------------------------------------------------------
 local FEATURES = {
-    {id = "Players",    label = "players",    tag = "player",  kind = "player", def = Color3.fromRGB(0, 220, 130)},
-    {id = "Killers",    label = "killers",    tag = "killer",  kind = "killer", def = Color3.fromRGB(255, 76, 76)},
-    {id = "Pallets",    label = "pallets",    tag = "pallet",  kind = "obj", pats = {"pallet"},           def = Color3.fromRGB(255, 176, 46)},
-    {id = "Windows",    label = "windows",    tag = "window",  kind = "obj", pats = {"window", "vault"},  def = Color3.fromRGB(76, 178, 255)},
-    {id = "Generators", label = "generators", tag = "gen",     kind = "obj", pats = {"generator", "gen"}, def = Color3.fromRGB(126, 140, 255)},
-    {id = "Exits",      label = "exits",      tag = "exit",    kind = "obj", pats = {"exit", "gate"},     def = Color3.fromRGB(206, 118, 255)},
+    {id = "Players",    label = "players",    tag = "player",  kind = "player", def = Color3.fromRGB(0, 255, 170)},
+    {id = "Killers",    label = "killers",    tag = "killer",  kind = "killer", def = Color3.fromRGB(255, 74, 96)},
+    {id = "Pallets",    label = "pallets",    tag = "pallet",  kind = "obj", pats = {"pallet"},           def = Color3.fromRGB(255, 190, 60)},
+    {id = "Windows",    label = "windows",    tag = "window",  kind = "obj", pats = {"window", "vault"},  def = Color3.fromRGB(90, 190, 255)},
+    {id = "Generators", label = "generators", tag = "gen",     kind = "obj", pats = {"generator", "gen"}, def = Color3.fromRGB(150, 130, 255)},
+    {id = "Exits",      label = "exits",      tag = "exit",    kind = "obj", pats = {"exit", "gate"},     def = Color3.fromRGB(215, 120, 255)},
 }
 
 local State = {
     enabled = {}, binds = {}, colors = {},
-    speed = 24, fov = 70, jumpPower = 50, speedMode = "safe",
-    spinDur = 0.55, spinRad = 3, spinDir = "auto", spinAuto = false, spinPulse = true,
+    speed = 21, fov = 70, speedMode = "stealth",
     labels = true,
+    vacuumRadius = 45, vacuumMode = "teleport",
 }
 for _, f in ipairs(FEATURES) do
     State.enabled[f.id] = false
     State.colors[f.id]  = f.def
 end
-for _, id in ipairs({"speed", "fov", "jump", "noclip", "spin", "labels", "menu"}) do
+for _, id in ipairs({"speed", "fov", "noslow", "snap", "labels", "menu", "vacuum", "vacuumMode", "vacuumRadius", "vacuumAuto"}) do
     State.enabled[id] = false
 end
 State.enabled.labels = true
-State.binds.menu = Enum.KeyCode.RightShift
-State.binds.spin = Enum.KeyCode.Q
+State.binds.menu   = Enum.KeyCode.RightShift
+State.binds.vacuum = Enum.KeyCode.X
 
 ---------------------------------------------------------------------------
 -- CONFIG
@@ -52,9 +53,8 @@ local PATH = "sleepvd.json"
 local function save()
     local d = {
         enabled = {}, binds = {}, colors = {},
-        speed = State.speed, fov = State.fov, jump = State.jumpPower, mode = State.speedMode,
-        spinDur = State.spinDur, spinRad = State.spinRad, spinDir = State.spinDir,
-        spinAuto = State.spinAuto, spinPulse = State.spinPulse,
+        speed = State.speed, fov = State.fov, mode = State.speedMode,
+        vRad = State.vacuumRadius, vMode = State.vacuumMode,
     }
     for k, v in pairs(State.enabled) do d.enabled[k] = v end
     for k, v in pairs(State.binds)   do d.binds[k]   = v.Name end
@@ -74,15 +74,11 @@ local function load()
             State.colors[k] = Color3.fromRGB(v[1] or 255, v[2] or 255, v[3] or 255)
         end
     end
-    if type(d.speed) == "number"    then State.speed = math.clamp(d.speed, 8, 200) end
-    if type(d.fov) == "number"      then State.fov = math.clamp(d.fov, 40, 120) end
-    if type(d.jump) == "number"     then State.jumpPower = math.clamp(d.jump, 0, 200) end
-    if type(d.mode) == "string"     then State.speedMode = d.mode end
-    if type(d.spinDur) == "number"  then State.spinDur = math.clamp(d.spinDur, 0.25, 1.2) end
-    if type(d.spinRad) == "number"  then State.spinRad = math.clamp(d.spinRad, 1, 7) end
-    if type(d.spinDir) == "string"  then State.spinDir = d.spinDir end
-    if type(d.spinAuto) == "boolean" then State.spinAuto = d.spinAuto end
-    if type(d.spinPulse) == "boolean" then State.spinPulse = d.spinPulse end
+    if type(d.speed) == "number" then State.speed = math.clamp(d.speed, 8, 200) end
+    if type(d.fov) == "number"   then State.fov = math.clamp(d.fov, 40, 120) end
+    if type(d.mode) == "string"  then State.speedMode = d.mode end
+    if type(d.vRad) == "number"  then State.vacuumRadius = math.clamp(d.vRad, 8, 120) end
+    if type(d.vMode) == "string" then State.vacuumMode = d.vMode end
 end
 load()
 
@@ -104,56 +100,6 @@ local function isKiller(plr, char)
     return false
 end
 
----------------------------------------------------------------------------
--- SPEED
----------------------------------------------------------------------------
-local SpeedBase = {}
-local speedCur
-
-local function restoreSpeed()
-    for hum, base in pairs(SpeedBase) do
-        if hum and hum.Parent then hum.WalkSpeed = base end
-    end
-    speedCur = nil
-end
-
-local function speedStep(dt)
-    if not State.enabled.speed or Spin.active then return end
-    local hum = localHumanoid()
-    if not hum or hum.Health <= 0 then return end
-    local root = hum.RootPart
-    if not root then return end
-
-    if SpeedBase[hum] == nil then SpeedBase[hum] = hum.WalkSpeed end
-    if speedCur == nil then speedCur = hum.WalkSpeed end
-
-    speedCur = speedCur + (State.speed - speedCur) * math.clamp(dt * 9, 0, 1)
-    if math.abs(hum.WalkSpeed - speedCur) > 0.05 then hum.WalkSpeed = speedCur end
-
-    if State.speedMode == "safe" then return end
-    local mv = hum.MoveDirection
-    if mv.Magnitude < 0.1 then return end
-
-    local v = root.AssemblyLinearVelocity
-    if State.speedMode == "velocity" then
-        local want = mv.Unit * State.speed
-        local a = math.clamp(dt * 16, 0, 1)
-        root.AssemblyLinearVelocity = Vector3.new(
-            v.X + (want.X - v.X) * a,
-            v.Y,
-            v.Z + (want.Z - v.Z) * a
-        )
-    elseif State.speedMode == "cframe" then
-        root.CFrame = root.CFrame + mv.Unit * (State.speed * dt)
-        root.AssemblyLinearVelocity = Vector3.new(0, v.Y, 0)
-    end
-end
-
----------------------------------------------------------------------------
--- 360
----------------------------------------------------------------------------
-local Spin = {active = false, t = 0, cd = 0, pivot = nil, radius = 3, start = 0, dir = 1, y = 0}
-
 local function nearestKiller(maxDist)
     local hum = localHumanoid()
     local root = hum and hum.RootPart
@@ -171,97 +117,86 @@ local function nearestKiller(maxDist)
     return best, bestD
 end
 
-local function spinDirection(root)
-    if State.spinDir == "left" then return -1 end
-    if State.spinDir == "right" then return 1 end
-    local hum = localHumanoid()
-    local mv = hum and hum.MoveDirection
-    if mv and mv.Magnitude > 0.1 then
-        if mv:Dot(root.CFrame.RightVector) >= 0 then return 1 end
-        return -1
+---------------------------------------------------------------------------
+-- SPEED (stealth)
+---------------------------------------------------------------------------
+local SpeedBase = {}
+local speedCur
+
+local function restoreSpeed()
+    for hum, base in pairs(SpeedBase) do
+        if hum and hum.Parent then hum.WalkSpeed = base end
     end
-    local cam = WS.CurrentCamera
-    if cam then
-        local look = cam.CFrame.LookVector
-        if look:Dot(root.CFrame.RightVector) >= 0 then return -1 end
-        return 1
-    end
-    return 1
+    speedCur = nil
 end
 
-local function startSpin()
-    if not State.enabled.spin then return end
-    if Spin.active or os.clock() < Spin.cd then return end
+local function speedStep(dt)
+    if not State.enabled.speed then return end
     local hum = localHumanoid()
-    local root = hum and hum.RootPart
-    if not root or hum.Health <= 0 then return end
+    if not hum or hum.Health <= 0 then return end
+    local root = hum.RootPart
+    if not root then return end
 
-    local killer, dist = nearestKiller(16)
-    local pivot
-    if killer then
-        pivot = killer.Position
-        Spin.radius = math.clamp(dist, 1.1, State.spinRad)
-    else
-        pivot = root.Position + root.CFrame.LookVector * State.spinRad
-        Spin.radius = State.spinRad
+    if SpeedBase[hum] == nil then SpeedBase[hum] = hum.WalkSpeed end
+    if speedCur == nil then speedCur = hum.WalkSpeed end
+
+    local target = State.speed
+    local moving = hum.MoveDirection.Magnitude > 0.1
+
+    -- снятие штрафа за поворот: мгновенный возврат скорости
+    if State.enabled.noslow and moving and hum.WalkSpeed < target - 0.3 then
+        hum.WalkSpeed = target
+        speedCur = target
     end
 
-    Spin.pivot = pivot
-    Spin.y = root.Position.Y
-    Spin.start = math.atan2(root.Position.Z - pivot.Z, root.Position.X - pivot.X)
-    Spin.dir = spinDirection(root)
-    Spin.active = true
-    Spin.t = 0
-    Spin.cd = os.clock() + State.spinDur + 0.22
-
-    -- срыв хитбокса: короткий боковой сдвиг перед разворотом
-    local side = root.CFrame.RightVector * (Spin.dir * 0.9)
-    root.CFrame = root.CFrame + side
-
-    hum.AutoRotate = false
-    root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
-    pcall(function() hum:ChangeState(Enum.HumanoidStateType.Running) end)
-end
-
-local function spinStep(dt)
-    if not Spin.active then return end
-    local hum = localHumanoid()
-    local root = hum and hum.RootPart
-    if not root or hum.Health <= 0 then
-        Spin.active = false
-        if hum then hum.AutoRotate = true end
+    if State.speedMode == "stealth" then
+        local jit = target + math.sin(tick() * 2.3) * 0.11
+        if hum.WalkSpeed < jit - 0.15 then
+            speedCur = jit
+            hum.WalkSpeed = jit
+        elseif math.abs(hum.WalkSpeed - speedCur) > 0.05 then
+            speedCur = speedCur + (jit - speedCur) * math.clamp(dt * 4, 0, 1)
+            hum.WalkSpeed = speedCur
+        end
         return
     end
 
-    Spin.t = Spin.t + dt
-    local k = math.clamp(Spin.t / State.spinDur, 0, 1)
-    local e = k * k * (3 - 2 * k)
+    speedCur = speedCur + (target - speedCur) * math.clamp(dt * 9, 0, 1)
+    if math.abs(hum.WalkSpeed - speedCur) > 0.05 then hum.WalkSpeed = speedCur end
 
-    -- спираль: радиус слегка уходит и возвращается, чтобы не крутиться по кругу
-    local pulse = 1
-    if State.spinPulse then
-        pulse = 1 + math.sin(math.pi * e) * 0.22
+    if State.speedMode == "safe" or not moving then return end
+
+    local v = root.AssemblyLinearVelocity
+    local mv = hum.MoveDirection
+    if State.speedMode == "velocity" then
+        local want = mv.Unit * State.speed
+        local a = math.clamp(dt * 16, 0, 1)
+        root.AssemblyLinearVelocity = Vector3.new(
+            v.X + (want.X - v.X) * a,
+            v.Y,
+            v.Z + (want.Z - v.Z) * a
+        )
+    elseif State.speedMode == "cframe" then
+        root.CFrame = root.CFrame + mv.Unit * (State.speed * dt)
+        root.AssemblyLinearVelocity = Vector3.new(0, v.Y, 0)
     end
+end
 
-    local ang = Spin.start + Spin.dir * (math.pi * 2) * e
-    local r = Spin.radius * pulse
-    local p = Spin.pivot
-
-    -- фиксируем высоту, чтобы не сползать по ступеням
-    local ry = root.Position.Y
-    Spin.y = Spin.y + (ry - Spin.y) * math.clamp(dt * 12, 0, 1)
-
-    local pos = Vector3.new(p.X + math.cos(ang) * r, Spin.y, p.Z + math.sin(ang) * r)
-    root.CFrame = CFrame.lookAt(pos, Vector3.new(p.X, pos.Y, p.Z))
-    root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
-
-    if k >= 1 then
-        Spin.active = false
-        hum.AutoRotate = true
-        local fwd = root.CFrame.LookVector
-        local sp = math.max(hum.WalkSpeed, 16)
-        root.AssemblyLinearVelocity = Vector3.new(fwd.X * sp, 0, fwd.Z * sp)
-    end
+---------------------------------------------------------------------------
+-- SNAP TURN
+---------------------------------------------------------------------------
+local function snapStep()
+    if not State.enabled.snap then return end
+    local hum = localHumanoid()
+    local root = hum and hum.RootPart
+    if not root or hum.Health <= 0 then return end
+    local cam = WS.CurrentCamera
+    if not cam then return end
+    local look = cam.CFrame.LookVector
+    local flat = Vector3.new(look.X, 0, look.Z)
+    if flat.Magnitude < 0.05 then return end
+    hum.AutoRotate = false
+    root.CFrame = CFrame.lookAt(root.Position, root.Position + flat.Unit)
 end
 
 ---------------------------------------------------------------------------
@@ -282,46 +217,6 @@ Camera:GetPropertyChangedSignal("FieldOfView"):Connect(function()
     if fovWriting or not State.enabled.fov then return end
     applyFov()
 end)
-
----------------------------------------------------------------------------
--- JUMP / NOCLIP
----------------------------------------------------------------------------
-local function doJump()
-    local hum = localHumanoid()
-    if not hum or hum.Health <= 0 then return end
-    local root = hum.RootPart
-    if not root then return end
-    pcall(function() hum:ChangeState(Enum.HumanoidStateType.Jumping) end)
-    local v = root.AssemblyLinearVelocity
-    if v.Y < State.jumpPower * 0.95 then
-        root.AssemblyLinearVelocity = Vector3.new(v.X, State.jumpPower, v.Z)
-    end
-end
-
-UIS.JumpRequest:Connect(function()
-    if State.enabled.jump then doJump() end
-end)
-
-local noSaved = {}
-
-local function noclipTick()
-    if not State.enabled.noclip then return end
-    local char = LP.Character
-    if not char then return end
-    for _, d in ipairs(char:GetDescendants()) do
-        if d:IsA("BasePart") and d.CanCollide then
-            noSaved[d] = true
-            d.CanCollide = false
-        end
-    end
-end
-
-local function restoreNoclip()
-    for d in pairs(noSaved) do
-        if d.Parent then d.CanCollide = true end
-    end
-    noSaved = {}
-end
 
 ---------------------------------------------------------------------------
 -- ESP
@@ -384,6 +279,11 @@ local function hideRec(rec)
     if rec.dist then rec.dist.Visible = false end
 end
 
+local function espActive()
+    for _, f in ipairs(FEATURES) do if State.enabled[f.id] then return true end end
+    return false
+end
+
 ---------------------------------------------------------------------------
 -- OBJECT SCAN
 ---------------------------------------------------------------------------
@@ -428,6 +328,15 @@ end
 local function updateESP()
     if not Camera then return end
     table.clear(list)
+
+    if not espActive() then
+        for _, recs in pairs(Store) do
+            for _, rec in pairs(recs) do hideRec(rec) end
+        end
+        clearHL(1)
+        return
+    end
+
     local frame = tick()
     local camPos = Camera.CFrame.Position
 
@@ -473,7 +382,6 @@ local function updateESP()
 
     table.sort(list, function(a, b) return a.d < b.d end)
 
-    -- подсветка модели: только ближайшие, движок режет больше 31
     local used = 0
     for i = 1, math.min(#list, HL_MAX) do
         local it = list[i]
@@ -486,7 +394,8 @@ local function updateESP()
     end
     clearHL(used + 1)
 
-    -- маркеры и подписи: без ограничения, видны по всей карте
+    local labelsOn = State.enabled.labels
+
     for i = 1, #list do
         local it = list[i]
         local sp = Camera:WorldToViewportPoint(it.p)
@@ -503,13 +412,16 @@ local function updateESP()
                 rec.dot.Position = Vector2.new(x, y)
                 rec.dot.Radius = math.clamp(140 / math.max(it.d, 1), 2.5, 7)
                 rec.dot.Visible = true
-                if State.enabled.labels then
+                if labelsOn then
                     rec.name.Text = it.t
                     rec.name.Position = Vector2.new(x, y - 18)
                     rec.name.Visible = true
                     rec.dist.Text = math.floor(it.d) .. "m"
                     rec.dist.Position = Vector2.new(x, y + 6)
                     rec.dist.Visible = true
+                else
+                    rec.name.Visible = false
+                    rec.dist.Visible = false
                 end
             end
         end
@@ -546,16 +458,145 @@ local function applyColor(id)
 end
 
 ---------------------------------------------------------------------------
+-- VACUUM 1.9.3
+---------------------------------------------------------------------------
+local Vacuum = {cd = 0, used = {}}
+local PalletT, PalletL = 0, {}
+local RemoteT, RemoteL = 0, {}
+
+local function palletRemotes()
+    if tick() - RemoteT < 8 and #RemoteL > 0 then return RemoteL end
+    RemoteT = tick()
+    local t = {}
+    for _, d in ipairs(RSS:GetDescendants()) do
+        if d:IsA("RemoteEvent") or d:IsA("UnreliableRemoteEvent") then
+            local n = d.Name:lower()
+            if n:find("pallet") or n:find("drop") or n:find("stun") then t[#t + 1] = d end
+        end
+    end
+    RemoteL = t
+    return t
+end
+
+local function hasPalletAncestor(d)
+    local node = d
+    for _ = 1, 4 do
+        if not node or node == WS then return false end
+        if node.Name:lower():find("pallet", 1, true) then return true end
+        node = node.Parent
+    end
+    return false
+end
+
+local function pallets()
+    if tick() - PalletT < 4 then return PalletL end
+    PalletT = tick()
+    local t = {}
+    for _, d in ipairs(WS:GetDescendants()) do
+        if d:IsA("BasePart") and hasPalletAncestor(d) then t[#t + 1] = d end
+    end
+    PalletL = t
+    return t
+end
+
+local function nearestPallet(maxDist)
+    local hum = localHumanoid()
+    local root = hum and hum.RootPart
+    if not root then return nil end
+    local origin = root.Position
+    local best, bestModel, bestD, fb, fbModel, fbD
+    for _, part in ipairs(pallets()) do
+        if part.Parent then
+            local d = (part.Position - origin).Magnitude
+            if d <= maxDist then
+                local model = part:FindFirstAncestorOfClass("Model") or part
+                local prompt = model:FindFirstChildWhichIsA("ProximityPrompt", true)
+                if prompt and prompt.Enabled then
+                    if not bestD or d < bestD then best, bestModel, bestD = part, model, d end
+                else
+                    if not fbD or d < fbD then fb, fbModel, fbD = part, model, d end
+                end
+            end
+        end
+    end
+    if best then return best, bestModel, bestD end
+    return fb, fbModel, fbD
+end
+
+local function firePallet(model, part)
+    local targets = {model}
+    if part and part ~= model then targets[#targets + 1] = part end
+    for _, t in ipairs(targets) do
+        for _, d in ipairs(t:GetDescendants()) do
+            if d:IsA("ProximityPrompt") then
+                pcall(function() d:InputHoldBegin() end)
+                task.delay(math.max(d.HoldDuration or 0, 0.02) + 0.02, function()
+                    pcall(function() d:InputHoldEnd() end)
+                end)
+            end
+        end
+    end
+    for _, r in ipairs(palletRemotes()) do
+        pcall(function() r:FireServer(model) end)
+        if part and part ~= model then pcall(function() r:FireServer(part) end) end
+    end
+    if keypress then
+        pcall(function()
+            keypress(0x45)
+            task.wait(0.04)
+            keyrelease(0x45)
+        end)
+    end
+end
+
+local function isCarried()
+    local hum = localHumanoid()
+    if not hum then return false end
+    if hum.PlatformStand then return true end
+    local _, d = nearestKiller(9)
+    return d ~= nil
+end
+
+local function vacuumDrop()
+    if not State.enabled.vacuum then return end
+    local now = tick()
+    if now < Vacuum.cd then return end
+    local hum = localHumanoid()
+    local root = hum and hum.RootPart
+    if not root or hum.Health <= 0 then return end
+
+    local part, model = nearestPallet(State.vacuumRadius)
+    if not part or not model then return end
+    if Vacuum.used[model] and now - Vacuum.used[model] < 3 then return end
+    Vacuum.used[model] = now
+    Vacuum.cd = now + 0.5
+
+    if State.vacuumMode == "teleport" then
+        local back, vel = root.CFrame, root.AssemblyLinearVelocity
+        root.CFrame = CFrame.new(Vector3.new(part.Position.X, part.Position.Y - 1.2, part.Position.Z))
+        task.delay(0.05, function() firePallet(model, part) end)
+        task.delay(0.18, function()
+            if root and root.Parent then
+                root.CFrame = back
+                root.AssemblyLinearVelocity = vel
+            end
+        end)
+    else
+        firePallet(model, part)
+    end
+end
+
+---------------------------------------------------------------------------
 -- UI
 ---------------------------------------------------------------------------
-local BG     = Color3.fromRGB(243, 239, 232)
-local ROW    = Color3.fromRGB(252, 250, 246)
-local CHIP   = Color3.fromRGB(232, 226, 216)
-local LINE   = Color3.fromRGB(210, 201, 189)
-local TXT    = Color3.fromRGB(43, 39, 36)
-local SUB    = Color3.fromRGB(146, 136, 126)
-local ACCENT = Color3.fromRGB(84, 196, 138)
-local COLW   = 186
+local BG     = Color3.fromRGB(8, 12, 16)
+local ROW    = Color3.fromRGB(14, 21, 27)
+local CHIP   = Color3.fromRGB(23, 35, 44)
+local LINE   = Color3.fromRGB(32, 60, 74)
+local TXT    = Color3.fromRGB(214, 240, 248)
+local SUB    = Color3.fromRGB(104, 140, 156)
+local ACCENT = Color3.fromRGB(0, 220, 240)
+local COLW   = 200
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "sleepvd"
@@ -570,7 +611,7 @@ local function viewport()
 end
 
 local main = Instance.new("Frame")
-main.Size = UDim2.fromOffset(592, 0)
+main.Size = UDim2.fromOffset(640, 0)
 main.AutomaticSize = Enum.AutomaticSize.Y
 main.Position = UDim2.fromOffset(18, 60)
 main.BackgroundColor3 = BG
@@ -578,39 +619,40 @@ main.BorderSizePixel = 0
 main.Parent = gui
 
 local limit = Instance.new("UISizeConstraint")
-limit.MaxSize = Vector2.new(592, 660)
+limit.MaxSize = Vector2.new(640, 700)
 limit.Parent = main
 
-local mc = Instance.new("UICorner"); mc.CornerRadius = UDim.new(0, 16); mc.Parent = main
-local ms = Instance.new("UIStroke");  ms.Color = LINE; ms.Thickness = 2; ms.Parent = main
+local mc = Instance.new("UICorner"); mc.CornerRadius = UDim.new(0, 14); mc.Parent = main
+local ms = Instance.new("UIStroke");  ms.Color = LINE; ms.Thickness = 1.5; ms.Parent = main
 local mscale = Instance.new("UIScale"); mscale.Parent = main
 
 local mlay = Instance.new("UIListLayout")
 mlay.SortOrder = Enum.SortOrder.LayoutOrder
+mlay.Padding = UDim.new(0, 8)
 mlay.Parent = main
 
 local mpad = Instance.new("UIPadding")
-mpad.PaddingLeft, mpad.PaddingRight = UDim.new(0, 12), UDim.new(0, 12)
-mpad.PaddingTop, mpad.PaddingBottom = UDim.new(0, 12), UDim.new(0, 12)
+mpad.PaddingLeft, mpad.PaddingRight = UDim.new(0, 14), UDim.new(0, 14)
+mpad.PaddingTop, mpad.PaddingBottom = UDim.new(0, 14), UDim.new(0, 14)
 mpad.Parent = main
 
 local top = Instance.new("Frame")
-top.Size = UDim2.new(1, 0, 0, 22)
+top.Size = UDim2.new(1, 0, 0, 30)
 top.BackgroundTransparency = 1
 top.LayoutOrder = 1
 top.Parent = main
 
 local dot = Instance.new("Frame")
 dot.Size = UDim2.fromOffset(8, 8)
-dot.Position = UDim2.fromOffset(0, 7)
+dot.Position = UDim2.fromOffset(0, 5)
 dot.BackgroundColor3 = ACCENT
 dot.BorderSizePixel = 0
 dot.Parent = top
 local dotc = Instance.new("UICorner"); dotc.CornerRadius = UDim.new(1, 0); dotc.Parent = dot
 
 local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -40, 1, 0)
-title.Position = UDim2.fromOffset(14, 0)
+title.Size = UDim2.new(1, -40, 0, 16)
+title.Position = UDim2.fromOffset(14, 1)
 title.BackgroundTransparency = 1
 title.Font = Enum.Font.GothamBold
 title.TextSize = 13
@@ -619,9 +661,20 @@ title.TextColor3 = TXT
 title.Text = "sleepvd"
 title.Parent = top
 
+local subtitle = Instance.new("TextLabel")
+subtitle.Size = UDim2.new(1, -40, 0, 12)
+subtitle.Position = UDim2.fromOffset(14, 16)
+subtitle.BackgroundTransparency = 1
+subtitle.Font = Enum.Font.Gotham
+subtitle.TextSize = 9
+subtitle.TextXAlignment = Enum.TextXAlignment.Left
+subtitle.TextColor3 = SUB
+subtitle.Text = "violence district"
+subtitle.Parent = top
+
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(20, 20)
-close.Position = UDim2.new(1, -20, 0, 1)
+close.Position = UDim2.new(1, -20, 0, 5)
 close.BackgroundColor3 = CHIP
 close.BorderSizePixel = 0
 close.Font = Enum.Font.GothamBold
@@ -669,22 +722,21 @@ local function refresh(id)
         b.Text = listening == id and "..." or (k and k.Name or "-")
         b.TextColor3 = k and TXT or SUB
     end
-    if Values[id] then
-        if id == "speed" then Values[id].Text = tostring(math.floor(State.speed))
-        elseif id == "fov" then Values[id].Text = tostring(math.floor(State.fov))
-        elseif id == "spinDur" then Values[id].Text = string.format("%.2f", State.spinDur)
-        elseif id == "spinRad" then Values[id].Text = tostring(math.floor(State.spinRad))
-        elseif id == "spinDir" then Values[id].Text = State.spinDir end
+    local v = Values[id]
+    if v then
+        if id == "speed" then v.Text = tostring(math.floor(State.speed))
+        elseif id == "fov" then v.Text = tostring(math.floor(State.fov))
+        elseif id == "vacuumRadius" then v.Text = tostring(math.floor(State.vacuumRadius))
+        elseif id == "vacuumMode" then v.Text = State.vacuumMode end
     end
 end
 
 local handlers = {
-    noclip = function(v) if not v then restoreNoclip() end end,
     speed  = function(v) if not v then restoreSpeed() end end,
     fov    = function(v) if v then applyFov() end end,
-    jump   = function(v) if v then doJump() end end,
-    spin   = function(v) if v then startSpin() end end,
+    snap   = function(v) if not v then local h = localHumanoid(); if h then h.AutoRotate = true end end end,
     labels = function() end,
+    vacuum = function(v) if v then Vacuum.cd = 0 end end,
 }
 for _, id in ipairs({"Pallets", "Windows", "Generators", "Exits"}) do
     handlers[id] = function() scanObjects() end
@@ -698,14 +750,27 @@ local function setEnabled(id, v)
     save()
 end
 
-local function column()
+local function hitButton(row, pos)
+    for _, d in ipairs(row:GetDescendants()) do
+        if d:IsA("GuiObject") and (d:IsA("TextButton") or d.Name == "noClick") then
+            local p, s = d.AbsolutePosition, d.AbsoluteSize
+            if pos.X >= p.X and pos.X <= p.X + s.X and pos.Y >= p.Y and pos.Y <= p.Y + s.Y then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function column(order)
     local c = Instance.new("Frame")
     c.Size = UDim2.fromOffset(COLW, 0)
     c.AutomaticSize = Enum.AutomaticSize.Y
     c.BackgroundTransparency = 1
+    c.LayoutOrder = order
     c.Parent = body
     local l = Instance.new("UIListLayout")
-    l.Padding = UDim.new(0, 3)
+    l.Padding = UDim.new(0, 4)
     l.SortOrder = Enum.SortOrder.LayoutOrder
     l.Parent = c
     return c
@@ -718,36 +783,45 @@ local function section(col, label)
     f.Parent = col
 
     local t = Instance.new("TextLabel")
-    t.Size = UDim2.fromOffset(70, 16)
+    t.Size = UDim2.fromOffset(90, 16)
     t.BackgroundTransparency = 1
     t.Font = Enum.Font.GothamBold
     t.TextSize = 9
     t.TextXAlignment = Enum.TextXAlignment.Left
-    t.TextColor3 = SUB
+    t.TextColor3 = ACCENT
     t.Text = label
     t.Parent = f
 
     local line = Instance.new("Frame")
-    line.Size = UDim2.new(1, -76, 0, 1)
-    line.Position = UDim2.fromOffset(76, 8)
+    line.Size = UDim2.new(1, -96, 0, 1)
+    line.Position = UDim2.fromOffset(96, 8)
     line.BackgroundColor3 = LINE
     line.BorderSizePixel = 0
     line.Parent = f
 end
 
-local function baseRow(col, id, label, height)
+local function baseRow(col, id, label, height, variant)
+    local h = height or 28
     local r = Instance.new("Frame")
-    r.Size = UDim2.new(1, 0, 0, height or 26)
+    r.Size = UDim2.new(1, 0, 0, h)
     r.BackgroundColor3 = ROW
     r.BorderSizePixel = 0
     r.Parent = col
-    local rc = Instance.new("UICorner"); rc.CornerRadius = UDim.new(0, 9); rc.Parent = r
-    local rs = Instance.new("UIStroke"); rs.Color = LINE; rs.Parent = r
+    local rc = Instance.new("UICorner"); rc.CornerRadius = UDim.new(0, 8); rc.Parent = r
+    local rs = Instance.new("UIStroke"); rs.Color = LINE; rs.Thickness = 1; rs.Parent = r
     local sc = Instance.new("UIScale"); sc.Parent = r
 
     local txt = Instance.new("TextLabel")
-    txt.Size = UDim2.new(1, -82, 0, height or 26)
-    txt.Position = UDim2.fromOffset(10, 0)
+    if variant == "slider" then
+        txt.Size = UDim2.new(1, -116, 0, 16)
+        txt.Position = UDim2.fromOffset(10, 6)
+    elseif variant == "swatch" then
+        txt.Size = UDim2.new(1, -138, 1, 0)
+        txt.Position = UDim2.fromOffset(30, 0)
+    else
+        txt.Size = UDim2.new(1, -104, 1, 0)
+        txt.Position = UDim2.fromOffset(10, 0)
+    end
     txt.BackgroundTransparency = 1
     txt.Font = Enum.Font.GothamMedium
     txt.TextSize = 10
@@ -759,12 +833,12 @@ local function baseRow(col, id, label, height)
     Labels[id] = txt
 
     r.InputBegan:Connect(function(i)
-        if i.UserInputType == Enum.UserInputType.MouseButton1 then
-            setEnabled(id, not State.enabled[id])
-        end
+        if i.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+        if hitButton(r, i.Position) then return end
+        setEnabled(id, not State.enabled[id])
     end)
     r.MouseEnter:Connect(function()
-        TS:Create(sc, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1.02}):Play()
+        TS:Create(sc, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1.015}):Play()
     end)
     r.MouseLeave:Connect(function()
         TS:Create(sc, TweenInfo.new(0.18), {Scale = 1}):Play()
@@ -772,10 +846,10 @@ local function baseRow(col, id, label, height)
     return r
 end
 
-local function bindButton(r, id)
+local function bindButton(r, id, pos)
     local b = Instance.new("TextButton")
-    b.Size = UDim2.fromOffset(38, 17)
-    b.Position = UDim2.new(1, -44, 0.5, -8.5)
+    b.Size = UDim2.fromOffset(42, 17)
+    b.Position = pos or UDim2.new(1, -50, 0.5, -8.5)
     b.BackgroundColor3 = CHIP
     b.BorderSizePixel = 0
     b.Font = Enum.Font.GothamBold
@@ -796,12 +870,13 @@ local function bindButton(r, id)
         refresh(id)
         save()
     end)
+    return b
 end
 
-local function toggleButton(r, id)
+local function toggleButton(r, id, pos)
     local tg = Instance.new("TextButton")
     tg.Size = UDim2.fromOffset(36, 20)
-    tg.Position = UDim2.new(1, -84, 0.5, -10)
+    tg.Position = pos or UDim2.new(1, -92, 0.5, -10)
     tg.BackgroundColor3 = CHIP
     tg.BorderSizePixel = 0
     tg.Text = ""
@@ -823,13 +898,13 @@ local function toggleButton(r, id)
 end
 
 local function row(col, id, label, swatch)
-    local r = baseRow(col, id, label)
+    local r = baseRow(col, id, label, 28, swatch and "swatch" or nil)
     toggleButton(r, id)
     bindButton(r, id)
     if swatch then
         local sw = Instance.new("TextButton")
         sw.Size = UDim2.fromOffset(14, 14)
-        sw.Position = UDim2.new(1, -104, 0.5, -7)
+        sw.Position = UDim2.fromOffset(10, 7)
         sw.BackgroundColor3 = State.colors[id]
         sw.BorderSizePixel = 0
         sw.Text = ""
@@ -840,19 +915,19 @@ local function row(col, id, label, swatch)
         Swatches[id] = sw
         sw.MouseButton1Click:Connect(function()
             local ap = sw.AbsolutePosition
-            openPicker(id, Vector2.new(math.clamp(ap.X - 70, 4, viewport().X - 180), ap.Y + 20))
+            openPicker(id, Vector2.new(math.clamp(ap.X - 70, 4, viewport().X - 190), ap.Y + 20))
         end)
     end
 end
 
 local function sliderRow(col, id, label, min, max, get, set, fmt)
-    local r = baseRow(col, id, label, 46)
+    local r = baseRow(col, id, label, 48, "slider")
     toggleButton(r, id)
-    bindButton(r, id)
+    bindButton(r, id, UDim2.new(1, -50, 0, 30))
 
     local val = Instance.new("TextLabel")
-    val.Size = UDim2.fromOffset(32, 14)
-    val.Position = UDim2.new(1, -114, 0, 6)
+    val.Size = UDim2.fromOffset(46, 16)
+    val.Position = UDim2.new(1, -50, 0, 6)
     val.BackgroundTransparency = 1
     val.Font = Enum.Font.GothamBold
     val.TextSize = 10
@@ -863,14 +938,16 @@ local function sliderRow(col, id, label, min, max, get, set, fmt)
     Values[id] = val
 
     local track = Instance.new("Frame")
-    track.Size = UDim2.new(1, -20, 0, 6)
-    track.Position = UDim2.fromOffset(10, 31)
+    track.Name = "noClick"
+    track.Size = UDim2.new(1, -64, 0, 6)
+    track.Position = UDim2.fromOffset(10, 34)
     track.BackgroundColor3 = CHIP
     track.BorderSizePixel = 0
     track.Parent = r
     local tc = Instance.new("UICorner"); tc.CornerRadius = UDim.new(1, 0); tc.Parent = track
 
     local fill = Instance.new("Frame")
+    fill.Name = "noClick"
     fill.Size = UDim2.new((get() - min) / (max - min), 0, 1, 0)
     fill.BackgroundColor3 = ACCENT
     fill.BorderSizePixel = 0
@@ -878,6 +955,7 @@ local function sliderRow(col, id, label, min, max, get, set, fmt)
     local fc = Instance.new("UICorner"); fc.CornerRadius = UDim.new(1, 0); fc.Parent = fill
 
     local knob = Instance.new("Frame")
+    knob.Name = "noClick"
     knob.Size = UDim2.fromOffset(11, 11)
     knob.AnchorPoint = Vector2.new(0.5, 0.5)
     knob.Position = UDim2.new((get() - min) / (max - min), 0, 0.5, 0)
@@ -908,8 +986,8 @@ end
 local function cycleRow(col, id, label, options, get, set)
     local r = baseRow(col, id, label)
     local btn = Instance.new("TextButton")
-    btn.Size = UDim2.fromOffset(64, 17)
-    btn.Position = UDim2.new(1, -70, 0.5, -8.5)
+    btn.Size = UDim2.fromOffset(70, 17)
+    btn.Position = UDim2.new(1, -78, 0.5, -8.5)
     btn.BackgroundColor3 = CHIP
     btn.BorderSizePixel = 0
     btn.Font = Enum.Font.GothamBold
@@ -930,37 +1008,33 @@ local function cycleRow(col, id, label, options, get, set)
     end)
 end
 
-local colEsp = column()
+local colEsp = column(1)
 section(colEsp, "esp")
 for _, f in ipairs(FEATURES) do row(colEsp, f.id, f.label, true) end
 row(colEsp, "labels", "labels", false)
 
-local colPlayer = column()
+local colPlayer = column(2)
 section(colPlayer, "player")
 sliderRow(colPlayer, "speed", "speed", 8, 200, function() return State.speed end, function(v) State.speed = v end)
+cycleRow(colPlayer, "speedmode", "mode", {"stealth", "safe", "velocity", "cframe"},
+    function() return State.speedMode end,
+    function(v) State.speedMode = v end)
+row(colPlayer, "noslow", "no turn slow", false)
+row(colPlayer, "snap", "snap turn", false)
 sliderRow(colPlayer, "fov", "fov", 40, 120, function() return State.fov end, function(v)
     State.fov = v
     if State.enabled.fov then applyFov() end
 end)
-cycleRow(colPlayer, "speedmode", "mode", {"safe", "velocity", "cframe"},
-    function() return State.speedMode end,
-    function(v) State.speedMode = v end)
-row(colPlayer, "jump", "jump", false)
-row(colPlayer, "noclip", "noclip", false)
 
-local colSpin = column()
-section(colSpin, "360")
-row(colSpin, "spin", "360 spin", false)
-cycleRow(colSpin, "spinDir", "direction", {"auto", "left", "right"},
-    function() return State.spinDir end,
-    function(v) State.spinDir = v end)
-sliderRow(colSpin, "spinDur", "duration", 25, 120, function() return State.spinDur * 100 end, function(v)
-    State.spinDur = v / 100
-end, function(v) return string.format("%.2f", v / 100) end)
-sliderRow(colSpin, "spinRad", "radius", 1, 7, function() return State.spinRad end, function(v) State.spinRad = v end)
-row(colSpin, "spinPulse", "spiral", false)
-row(colSpin, "spinAuto", "auto on swing", false)
-row(colSpin, "menu", "menu", false)
+local colVac = column(3)
+section(colVac, "vacuum 1.9.3")
+row(colVac, "vacuum", "vacuum", false)
+cycleRow(colVac, "vacuumMode", "mode", {"teleport", "remote"},
+    function() return State.vacuumMode end,
+    function(v) State.vacuumMode = v end)
+sliderRow(colVac, "vacuumRadius", "radius", 8, 120, function() return State.vacuumRadius end, function(v) State.vacuumRadius = v end)
+row(colVac, "vacuumAuto", "auto on carry", false)
+row(colVac, "menu", "menu", false)
 
 ---------------------------------------------------------------------------
 -- COLOR PICKER
@@ -985,7 +1059,7 @@ function openPicker(id, pos)
     p.ZIndex = 20
     p.Parent = gui
     local pc = Instance.new("UICorner"); pc.CornerRadius = UDim.new(0, 12); pc.Parent = p
-    local ps = Instance.new("UIStroke"); ps.Color = LINE; ps.Thickness = 2; ps.Parent = p
+    local ps = Instance.new("UIStroke"); ps.Color = LINE; ps.Thickness = 1.5; ps.Parent = p
     local psc = Instance.new("UIScale"); psc.Scale = 0.9; psc.Parent = p
     TS:Create(psc, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
     picker = p
@@ -1170,6 +1244,8 @@ UIS.InputBegan:Connect(function(i, gpe)
                 else
                     closePicker()
                 end
+            elseif id == "vacuum" then
+                pcall(vacuumDrop)
             else
                 setEnabled(id, not State.enabled[id])
             end
@@ -1182,24 +1258,22 @@ end)
 ---------------------------------------------------------------------------
 local conn = RS.RenderStepped:Connect(function()
     pcall(updateESP)
-    pcall(noclipTick)
     if State.enabled.fov then pcall(applyFov) end
 end)
 
 local stepped = RS.Stepped:Connect(function(_, dt)
-    pcall(spinStep, dt)
     pcall(speedStep, dt)
+    pcall(snapStep)
 end)
 
 local autoAcc = 0
 local autoConn = RS.Heartbeat:Connect(function(dt)
-    if not State.enabled.spin or not State.spinAuto or Spin.active then return end
+    if not State.enabled.vacuum or not State.enabled.vacuumAuto then return end
     autoAcc = autoAcc + dt
-    if autoAcc < 0.08 then return end
+    if autoAcc < 0.1 then return end
     autoAcc = 0
-    if os.clock() < Spin.cd then return end
-    local killer, dist = nearestKiller(9)
-    if killer and dist then pcall(startSpin) end
+    if tick() < Vacuum.cd then return end
+    if isCarried() then pcall(vacuumDrop) end
 end)
 
 local objAcc = 0
@@ -1220,11 +1294,12 @@ LP.CharacterAdded:Connect(function(char)
         SpeedBase[hum] = hum.WalkSpeed
         speedCur = nil
         if State.enabled.speed then hum.WalkSpeed = State.speed end
+        if State.enabled.snap then hum.AutoRotate = false end
     end)
 end)
 
 for _, f in ipairs(FEATURES) do refresh(f.id) end
-for _, id in ipairs({"speed", "fov", "speedmode", "jump", "noclip", "spin", "spinDir", "spinDur", "spinRad", "spinPulse", "spinAuto", "labels", "menu"}) do refresh(id) end
+for _, id in ipairs({"speed", "fov", "speedmode", "noslow", "snap", "labels", "menu", "vacuum", "vacuumMode", "vacuumRadius", "vacuumAuto"}) do refresh(id) end
 
 mscale.Scale = 0.92
 TS:Create(mscale, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
@@ -1235,7 +1310,6 @@ TS:Create(mscale, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection
 getgenv().sleepvd_unload = function()
     conn:Disconnect(); stepped:Disconnect(); scanConn:Disconnect(); autoConn:Disconnect()
     pcall(restoreSpeed)
-    pcall(restoreNoclip)
     local hum = localHumanoid()
     if hum then hum.AutoRotate = true end
     for _, recs in pairs(Store) do
