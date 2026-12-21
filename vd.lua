@@ -26,6 +26,9 @@ local FEATURES = {
     {id = "Exits",      label = "esp exits",      kind = "obj", pats = {"exit", "gate"},       def = Color3.fromRGB(200, 120, 255)},
 }
 
+local FBY = {}
+for _, f in ipairs(FEATURES) do FBY[f.id] = f end
+
 local State = {enabled = {}, binds = {}, colors = {}}
 for _, f in ipairs(FEATURES) do
     State.enabled[f.id] = false
@@ -62,11 +65,16 @@ end
 load()
 
 ---------------------------------------------------------------------------
--- ESP
+-- DRAWING CORE
 ---------------------------------------------------------------------------
-local Store   = {}
-local ObjCache = {}
+local Store, ObjCache = {}, {}
 for _, f in ipairs(FEATURES) do Store[f.id] = {} end
+
+local FACES = {
+    Vector3.new(1, 0, 0), Vector3.new(-1, 0, 0),
+    Vector3.new(0, 1, 0), Vector3.new(0, -1, 0),
+    Vector3.new(0, 0, 1), Vector3.new(0, 0, -1),
+}
 
 local function mk(class)
     if not Drawing then return nil end
@@ -84,41 +92,45 @@ end
 
 local function destroyRec(rec)
     for _, l in ipairs(rec.lines) do pcall(function() l:Remove() end) end
+    if rec.quad then pcall(function() rec.quad:Remove() end) end
     if rec.name then pcall(function() rec.name:Remove() end) end
     if rec.dist then pcall(function() rec.dist:Remove() end) end
 end
 
 local function hideRec(rec)
     for _, l in ipairs(rec.lines) do l.Visible = false end
+    if rec.quad then rec.quad.Visible = false end
     if rec.name then rec.name.Visible = false end
     if rec.dist then rec.dist.Visible = false end
 end
 
-local function newRec(id, withText)
+local function newPlayerRec(id)
     local col = State.colors[id]
     local rec = {lines = {}}
     for i = 1, 4 do
         local l = mk("Line")
         if not l then return nil end
-        l.Color       = col
-        l.Thickness   = 1
-        l.Transparency = 1
-        l.Visible     = false
-        rec.lines[i]  = l
+        l.Color, l.Thickness, l.Transparency, l.Visible = col, 1, 1, false
+        rec.lines[i] = l
     end
-    if withText then
-        rec.name = mk("Text")
-        rec.dist = mk("Text")
-        for _, t in ipairs({rec.name, rec.dist}) do
-            t.Size      = 13
-            t.Center    = true
-            t.Outline   = true
-            t.Color     = col
-            t.Visible   = false
-        end
-        rec.dist.Size = 11
+    rec.name = mk("Text")
+    rec.dist = mk("Text")
+    for _, t in ipairs({rec.name, rec.dist}) do
+        t.Size, t.Center, t.Outline, t.Color, t.Visible = 13, true, true, col, false
     end
+    rec.dist.Size = 11
     return rec
+end
+
+local function newObjRec(id)
+    local q = mk("Quad")
+    if not q then return nil end
+    q.Color         = State.colors[id]
+    q.Thickness     = 1
+    q.Filled        = true
+    q.Transparency  = 0.45
+    q.Visible       = false
+    return {lines = {}, quad = q}
 end
 
 local function rect(cf, size)
@@ -150,6 +162,49 @@ local function drawBox(rec, a, b, c, d)
     for i = 1, 4 do L[i].Visible = true end
 end
 
+local function faceCorners(n)
+    if math.abs(n.X) > 0 then
+        local x = n.X * 0.5
+        return {Vector3.new(x, 0.5, 0.5), Vector3.new(x, 0.5, -0.5), Vector3.new(x, -0.5, -0.5), Vector3.new(x, -0.5, 0.5)}
+    elseif math.abs(n.Y) > 0 then
+        local y = n.Y * 0.5
+        return {Vector3.new(0.5, y, 0.5), Vector3.new(0.5, y, -0.5), Vector3.new(-0.5, y, -0.5), Vector3.new(-0.5, y, 0.5)}
+    else
+        local z = n.Z * 0.5
+        return {Vector3.new(0.5, 0.5, z), Vector3.new(-0.5, 0.5, z), Vector3.new(-0.5, -0.5, z), Vector3.new(0.5, -0.5, z)}
+    end
+end
+
+local function drawQuad(rec, part)
+    if not Camera then return end
+    local camPos = Camera.CFrame.Position
+    local toCam  = (camPos - part.Position)
+    if toCam.Magnitude < 0.01 then return end
+    toCam = toCam.Unit
+
+    local best, bestDot = nil, -2
+    for _, n in ipairs(FACES) do
+        local wn = part.CFrame:VectorToWorldSpace(n)
+        local d  = wn:Dot(toCam)
+        if d > bestDot then best, bestDot = n, d end
+    end
+    if not best then return end
+
+    local pts, minX, minY, maxX, maxY = {}, math.huge, math.huge, -math.huge, -math.huge
+    for _, c in ipairs(faceCorners(best)) do
+        local sp, _ = Camera:WorldToViewportPoint(part.CFrame * (c * part.Size))
+        if sp.Z <= 0 then return end
+        pts[#pts + 1] = Vector2.new(sp.X, sp.Y)
+        minX = math.min(minX, sp.X); minY = math.min(minY, sp.Y)
+        maxX = math.max(maxX, sp.X); maxY = math.max(maxY, sp.Y)
+    end
+    if maxX - minX < 2 or maxY - minY < 2 then return end
+
+    local q = rec.quad
+    q.PointA = pts[1]; q.PointB = pts[2]; q.PointC = pts[3]; q.PointD = pts[4]
+    q.Visible = true
+end
+
 local function isKiller(plr, char)
     if char:GetAttribute("Killer") or plr:GetAttribute("Killer") then return true end
     for _, t in ipairs(CS:GetTags(char)) do if t:lower():find("killer") then return true end end
@@ -166,14 +221,14 @@ local function renderPlayer(id, plr, frame)
     local hum = char:FindFirstChildOfClass("Humanoid")
     if not hrp or not hum or hum.Health <= 0 then return end
 
-    local recs = Store[id]
     local cf, size = char:GetBoundingBox()
     local a, b, c, d = rect(cf, size)
     if not a then return end
 
+    local recs = Store[id]
     local rec = recs[plr]
     if not rec then
-        rec = newRec(id, true)
+        rec = newPlayerRec(id)
         if not rec then return end
         recs[plr] = rec
     end
@@ -192,23 +247,19 @@ end
 local function renderKillerNPCs(id, frame)
     for _, obj in ipairs(CS:GetTagged("Killer")) do
         if not Players:GetPlayerFromCharacter(obj) then
-            local cf, size
-            if obj:IsA("Model") then
-                local ok, c, s = pcall(function() return obj:GetBoundingBox() end)
-                if ok then cf, size = c, s end
-            elseif obj:IsA("BasePart") then
-                cf, size = obj.CFrame, obj.Size
-            end
-            if cf then
-                local a, b, c, d = rect(cf, size)
-                if a then
-                    local recs = Store[id]
-                    local rec = recs[obj] or newRec(id, false)
-                    if rec then
-                        recs[obj] = rec
-                        rec.seen = frame
-                        drawBox(rec, a, b, c, d)
-                    end
+            local part
+            if obj:IsA("Model") then part = obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart")
+            elseif obj:IsA("BasePart") then part = obj end
+            if part and part.Parent then
+                local recs = Store[id]
+                local rec = recs[obj]
+                if not rec then
+                    rec = newObjRec(id)
+                    if rec then recs[obj] = rec end
+                end
+                if rec then
+                    rec.seen = frame
+                    drawQuad(rec, part)
                 end
             end
         end
@@ -219,20 +270,15 @@ local function renderObjects(id, map, frame)
     if not map then return end
     for key, part in pairs(map) do
         if part.Parent then
-            local cf, size = part.CFrame, part.Size
-            if part.Parent:IsA("Model") then
-                local ok, c, s = pcall(function() return part.Parent:GetBoundingBox() end)
-                if ok and c then cf, size = c, s end
+            local recs = Store[id]
+            local rec = recs[key]
+            if not rec then
+                rec = newObjRec(id)
+                if rec then recs[key] = rec end
             end
-            local a, b, c, d = rect(cf, size)
-            if a then
-                local recs = Store[id]
-                local rec = recs[key] or newRec(id, false)
-                if rec then
-                    recs[key] = rec
-                    rec.seen = frame
-                    drawBox(rec, a, b, c, d)
-                end
+            if rec then
+                rec.seen = frame
+                drawQuad(rec, part)
             end
         end
     end
@@ -301,6 +347,7 @@ local function applyColor(id)
     local col = State.colors[id]
     for _, rec in pairs(Store[id]) do
         for _, l in ipairs(rec.lines) do l.Color = col end
+        if rec.quad then rec.quad.Color = col end
         if rec.name then rec.name.Color = col end
         if rec.dist then rec.dist.Color = col end
     end
@@ -317,9 +364,9 @@ gui.DisplayOrder = 5000
 gui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
 
 local main = Instance.new("Frame")
-main.Size = UDim2.fromOffset(214, 0)
+main.Size = UDim2.fromOffset(404, 0)
 main.AutomaticSize = Enum.AutomaticSize.Y
-main.Position = UDim2.new(0.5, -107, 0.34, 0)
+main.Position = UDim2.new(0.5, -202, 0.32, 0)
 main.BackgroundColor3 = Color3.fromRGB(22, 22, 22)
 main.BorderSizePixel = 0
 main.Parent = gui
@@ -357,87 +404,87 @@ list.Position = UDim2.fromOffset(8, 37)
 list.BackgroundTransparency = 1
 list.Parent = main
 
-local ll = Instance.new("UIListLayout")
-ll.Padding = UDim.new(0, 3)
-ll.SortOrder = Enum.SortOrder.LayoutOrder
-ll.Parent = list
+local grid = Instance.new("UIGridLayout")
+grid.CellSize = UDim2.fromOffset(190, 23)
+grid.CellPadding = UDim2.fromOffset(4, 3)
+grid.FillDirection = Enum.FillDirection.Horizontal
+grid.FillDirectionMaxCells = 2
+grid.SortOrder = Enum.SortOrder.LayoutOrder
+grid.Parent = list
 
-local lp = Instance.new("UIPadding")
-lp.PaddingBottom = UDim.new(0, 8)
-lp.Parent = list
+local pad = Instance.new("UIPadding")
+pad.PaddingBottom = UDim.new(0, 8)
+pad.Parent = list
 
-local Swatches, Binds = {}, {}
+local Swatches, Binds, Toggles, Labels = {}, {}, {}, {}
 local listening
 
-local function refreshRow(id)
-    local sw, b = Swatches[id], Binds[id]
+local function refresh(id)
+    local sw, b, tg, lb = Swatches[id], Binds[id], Toggles[id], Labels[id]
     local on = State.enabled[id]
     if sw then sw.BackgroundColor3 = State.colors[id] end
+    if lb then lb.TextColor3 = on and Color3.fromRGB(228, 228, 228) or Color3.fromRGB(150, 150, 150) end
+    if tg then
+        tg.BackgroundColor3 = on and Color3.fromRGB(52, 52, 52) or Color3.fromRGB(34, 34, 34)
+        tg.dot.BackgroundColor3 = on and Color3.fromRGB(232, 232, 232) or Color3.fromRGB(92, 92, 92)
+    end
     if b then
         local k = State.binds[id]
         b.Text = listening == id and "..." or (k and k.Name or "-")
-        b.TextColor3 = k and Color3.fromRGB(205, 205, 205) or Color3.fromRGB(110, 110, 110)
+        b.TextColor3 = k and Color3.fromRGB(205, 205, 205) or Color3.fromRGB(105, 105, 105)
     end
 end
 
 local function setEnabled(id, v)
     State.enabled[id] = v
-    refreshRow(id)
-    if v and FEATURES_BY_ID[id].kind == "obj" then scanObjects() end
+    refresh(id)
+    if v and FBY[id].kind == "obj" then scanObjects() end
     save()
 end
 
-FEATURES_BY_ID = {}
-for _, f in ipairs(FEATURES) do FEATURES_BY_ID[f.id] = f end
-
 local function row(id, label, withSwatch)
     local r = Instance.new("Frame")
-    r.Size = UDim2.new(1, 0, 0, 23)
+    r.Size = UDim2.fromOffset(190, 23)
     r.BackgroundColor3 = Color3.fromRGB(31, 31, 31)
     r.BorderSizePixel = 0
-    r.LayoutOrder = #list:GetChildren()
     r.Parent = list
-
     local rc = Instance.new("UICorner"); rc.CornerRadius = UDim.new(0, 4); rc.Parent = r
 
-    local bar = Instance.new("Frame")
-    bar.Size = UDim2.new(0, 2, 1, -8)
-    bar.Position = UDim2.fromOffset(0, 4)
-    bar.BackgroundColor3 = Color3.fromRGB(225, 225, 225)
-    bar.BorderSizePixel = 0
-    bar.Visible = false
-    bar.Parent = r
-
     local txt = Instance.new("TextLabel")
-    txt.Size = UDim2.new(1, -90, 1, 0)
-    txt.Position = UDim2.fromOffset(11, 0)
+    txt.Size = UDim2.new(1, -94, 1, 0)
+    txt.Position = UDim2.fromOffset(10, 0)
     txt.BackgroundTransparency = 1
     txt.Font = Enum.Font.Gotham
-    txt.TextSize = 12
+    txt.TextSize = 11
     txt.TextXAlignment = Enum.TextXAlignment.Left
-    txt.TextColor3 = Color3.fromRGB(160, 160, 160)
+    txt.TextColor3 = Color3.fromRGB(150, 150, 150)
     txt.Text = label
     txt.Parent = r
+    Labels[id] = txt
 
-    local b = Instance.new("TextButton")
-    b.Size = UDim2.fromOffset(40, 15)
-    b.Position = UDim2.new(1, -47, 0.5, -7)
-    b.BackgroundColor3 = Color3.fromRGB(42, 42, 42)
-    b.BorderSizePixel = 0
-    b.Font = Enum.Font.Gotham
-    b.TextSize = 10
-    b.TextColor3 = Color3.fromRGB(110, 110, 110)
-    b.Text = "-"
-    b.AutoButtonColor = false
-    b.Parent = r
-    local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(0, 3); bc.Parent = b
-
-    Binds[id] = b
+    local tg = Instance.new("TextButton")
+    tg.Size = UDim2.fromOffset(17, 17)
+    tg.Position = UDim2.new(1, -86, 0.5, -8)
+    tg.BackgroundColor3 = Color3.fromRGB(34, 34, 34)
+    tg.BorderSizePixel = 0
+    tg.Text = ""
+    tg.AutoButtonColor = false
+    tg.Parent = r
+    local tgc = Instance.new("UICorner"); tgc.CornerRadius = UDim.new(0, 4); tgc.Parent = tg
+    local dot = Instance.new("Frame")
+    dot.Size = UDim2.fromOffset(7, 7)
+    dot.Position = UDim2.new(0.5, -3, 0.5, -3)
+    dot.BackgroundColor3 = Color3.fromRGB(92, 92, 92)
+    dot.BorderSizePixel = 0
+    dot.Parent = tg
+    local dotc = Instance.new("UICorner"); dotc.CornerRadius = UDim.new(1, 0); dotc.Parent = dot
+    tg.dot = dot
+    Toggles[id] = tg
 
     if withSwatch then
         local sw = Instance.new("TextButton")
-        sw.Size = UDim2.fromOffset(14, 14)
-        sw.Position = UDim2.new(1, -66, 0.5, -7)
+        sw.Size = UDim2.fromOffset(13, 13)
+        sw.Position = UDim2.new(1, -66, 0.5, -6)
         sw.BackgroundColor3 = State.colors[id]
         sw.BorderSizePixel = 0
         sw.Text = ""
@@ -452,6 +499,24 @@ local function row(id, label, withSwatch)
         end)
     end
 
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.fromOffset(38, 15)
+    b.Position = UDim2.new(1, -48, 0.5, -7)
+    b.BackgroundColor3 = Color3.fromRGB(42, 42, 42)
+    b.BorderSizePixel = 0
+    b.Font = Enum.Font.Gotham
+    b.TextSize = 10
+    b.TextColor3 = Color3.fromRGB(105, 105, 105)
+    b.Text = "-"
+    b.AutoButtonColor = false
+    b.Parent = r
+    local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(0, 3); bc.Parent = b
+    Binds[id] = b
+
+    tg.MouseButton1Click:Connect(function()
+        setEnabled(id, not State.enabled[id])
+    end)
+
     r.InputBegan:Connect(function(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1 then
             setEnabled(id, not State.enabled[id])
@@ -459,70 +524,19 @@ local function row(id, label, withSwatch)
     end)
 
     b.MouseButton1Click:Connect(function()
-        if listening == id then listening = nil else listening = id end
-        refreshRow(id)
+        listening = (listening == id) and nil or id
+        refresh(id)
     end)
 
     b.MouseButton2Click:Connect(function()
         State.binds[id] = nil
-        refreshRow(id)
+        refresh(id)
         save()
     end)
-
-    local function paint()
-        local on = State.enabled[id]
-        bar.Visible = on
-        txt.TextColor3 = on and Color3.fromRGB(225, 225, 225) or Color3.fromRGB(160, 160, 160)
-    end
-
-    r:GetPropertyChangedSignal("BackgroundColor3"):Connect(paint)
-    local orig = setEnabled
-    return r, paint
 end
 
-local rows = {}
-for _, f in ipairs(FEATURES) do
-    local r, paint = row(f.id, f.label, true)
-    rows[f.id] = {paint = paint}
-end
-
-local menuRow = row("menu", "menu", false)
-
----------------------------------------------------------------------------
--- TOGGLES
----------------------------------------------------------------------------
-local function paintAll()
-    for _, f in ipairs(FEATURES) do refreshRow(f.id) end
-    refreshRow("menu")
-end
-
-local function toggle(id)
-    setEnabled(id, not State.enabled[id])
-end
-
-for id, data in pairs(rows) do
-    local r = list:FindFirstChildWhichIsA("Frame")
-    data.paint()
-end
-
--- paint state hook
-local function syncPaint()
-    for _, f in ipairs(FEATURES) do
-        local rr = rows[f.id]
-        if rr then
-            local on = State.enabled[f.id]
-            for _, ch in ipairs(list:GetChildren()) do
-                if ch:IsA("Frame") then
-                    local t = ch:FindFirstChildWhichIsA("TextLabel")
-                    if t and t.Text == f.label then
-                        ch:FindFirstChildWhichIsA("Frame").Visible = on
-                        t.TextColor3 = on and Color3.fromRGB(225, 225, 225) or Color3.fromRGB(160, 160, 160)
-                    end
-                end
-            end
-        end
-    end
-end
+for _, f in ipairs(FEATURES) do row(f.id, f.label, true) end
+row("menu", "menu", false)
 
 ---------------------------------------------------------------------------
 -- COLOR PICKER
@@ -706,7 +720,7 @@ UIS.InputBegan:Connect(function(i, gpe)
         State.binds[listening] = i.KeyCode
         local id = listening
         listening = nil
-        refreshRow(id)
+        refresh(id)
         save()
         return
     end
@@ -716,7 +730,7 @@ UIS.InputBegan:Connect(function(i, gpe)
                 main.Visible = not main.Visible
                 if not main.Visible then closePicker() end
             else
-                toggle(id)
+                setEnabled(id, not State.enabled[id])
             end
         end
     end
@@ -736,8 +750,8 @@ task.spawn(function()
     end
 end)
 
-paintAll()
-syncPaint()
+for _, f in ipairs(FEATURES) do refresh(f.id) end
+refresh("menu")
 
 ---------------------------------------------------------------------------
 -- UNLOAD
