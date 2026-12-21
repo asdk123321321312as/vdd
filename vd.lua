@@ -98,7 +98,7 @@ local function hideInst(d, on)
 end
 
 ---------------------------------------------------------------------------
--- HEADLESS (снимает всё с головы и плеч, голова остаётся)
+-- HEADLESS
 ---------------------------------------------------------------------------
 local SHOULDER = {Head = true, Neck = true, Torso = true, UpperTorso = true}
 
@@ -110,8 +110,7 @@ local function accOnShoulders(acc)
     local w = acc:FindFirstChildWhichIsA("Weld", true)
     local other = w and (w.Part0 or w.Part1)
     if other and isShoulder(other.Name) then return true end
-    if acc:GetAttribute("svd_acc") then return true end
-    return false
+    return acc:GetAttribute("svd_acc") == true
 end
 
 local function applyHeadless(on)
@@ -235,7 +234,6 @@ local function buildKorbloxLeg(char)
     sm.MeshType = Enum.MeshType.FileMesh
     sm.MeshId = "rbxassetid://" .. KOR_MESH
     sm.TextureId = "rbxassetid://" .. KOR_TEX
-    sm.Scale = Vector3.new(1, 1, 1)
 
     local c0 = up.CFrame:Inverse() * CFrame.lookAt(mid, mid + up.CFrame.RightVector, Vector3.new(0, 1, 0))
     part.CFrame = up.CFrame * c0
@@ -314,7 +312,6 @@ local function syncMirrors()
     end
 end
 
--- Stepped: до физики, перебивает контроллер игры; плавный подъём без резинки
 local function speedStep(dt)
     if not State.enabled.speed then return end
     local hum = localHumanoid()
@@ -513,26 +510,20 @@ local function faceCorners(n)
     end
 end
 
--- выбираем самую большую грань, обращённую к камере: плоские окна и паллеты читаются нормально
 local function bestFace(part)
     local s = part.Size
-    local area = {
-        s.Y * s.Z, s.Y * s.Z,
-        s.X * s.Z, s.X * s.Z,
-        s.X * s.Y, s.X * s.Y,
-    }
+    local area = {s.Y * s.Z, s.Y * s.Z, s.X * s.Z, s.X * s.Z, s.X * s.Y, s.X * s.Y}
     local maxA = 0
     for i = 1, 6 do if area[i] > maxA then maxA = area[i] end end
     if maxA <= 0 then return nil end
 
-    local toCam = (Camera.CFrame.Position - part.Position)
+    local toCam = Camera.CFrame.Position - part.Position
     if toCam.Magnitude < 0.01 then return nil end
     toCam = toCam.Unit
 
     local best, bestScore = nil, -math.huge
     for i, f in ipairs(FACES) do
-        local wn = part.CFrame:VectorToWorldSpace(f.n)
-        local score = wn:Dot(toCam) + (area[i] / maxA) * 2.5
+        local score = part.CFrame:VectorToWorldSpace(f.n):Dot(toCam) + (area[i] / maxA) * 2.5
         if score > bestScore then best, bestScore = f.n, score end
     end
     return best
@@ -554,16 +545,8 @@ local function drawQuad(rec, part)
 
     local w, h = maxX - minX, maxY - minY
     if w < 1 or h < 1 then return end
-
-    -- тонкие полосы расширяем до читаемого минимума
-    if w < 5 then
-        local cx = (minX + maxX) / 2
-        minX, maxX = cx - 2.5, cx + 2.5
-    end
-    if h < 5 then
-        local cy = (minY + maxY) / 2
-        minY, maxY = cy - 2.5, cy + 2.5
-    end
+    if w < 5 then local cx = (minX + maxX) / 2; minX, maxX = cx - 2.5, cx + 2.5 end
+    if h < 5 then local cy = (minY + maxY) / 2; minY, maxY = cy - 2.5, cy + 2.5 end
 
     local q = rec.quad
     q.PointA = Vector2.new(minX, minY)
@@ -585,14 +568,14 @@ end
 ---------------------------------------------------------------------------
 -- KILLER HIGHLIGHT
 ---------------------------------------------------------------------------
-local function killerHL(ent, adornee, id)
+local function killerHL(ent, adornee)
     local hl = KillerHL[ent]
     if hl and hl.Parent then return hl end
     hl = Instance.new("Highlight")
     hl.Name = "svd_killer"
     hl.Adornee = adornee
     hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-    hl.FillColor = State.colors[id]
+    hl.FillColor = State.colors.Killers
     hl.FillTransparency = 0.5
     hl.OutlineTransparency = 1
     hl.Parent = adornee
@@ -719,7 +702,7 @@ local function updateESP()
             local kill = isKiller(plr, plr.Character)
             if kill and State.enabled.Killers then
                 renderPlayer("Killers", plr, frame, false)
-                killerHL(plr, plr.Character, "Killers")
+                killerHL(plr, plr.Character)
             elseif not kill and State.enabled.Players then
                 renderPlayer("Players", plr, frame, true)
             end
@@ -730,7 +713,7 @@ local function updateESP()
         for _, obj in ipairs(CS:GetTagged("Killer")) do
             if not Players:GetPlayerFromCharacter(obj) then
                 renderKillerNPC("Killers", obj, frame)
-                killerHL(obj, obj, "Killers")
+                killerHL(obj, obj)
             end
         end
     end
@@ -744,8 +727,8 @@ local function updateESP()
         local on = State.enabled[id]
         for ent, rec in pairs(recs) do
             if rec.seen ~= frame then
-                local gone = true
-                if id == "Killers" or id == "Players" then
+                local gone
+                if ent:IsA("Player") then
                     gone = not (ent.Character and ent.Character.Parent)
                 else
                     gone = not ent.Parent
@@ -789,13 +772,25 @@ gui.IgnoreGuiInset = true
 gui.DisplayOrder = 5000
 gui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
 
+local function viewport()
+    local cam = WS.CurrentCamera
+    return cam and cam.ViewportSize or Vector2.new(1280, 720)
+end
+
+local WIDTH = 246
+
 local main = Instance.new("Frame")
-main.Size = UDim2.fromOffset(244, 0)
+main.Size = UDim2.fromOffset(WIDTH, 0)
 main.AutomaticSize = Enum.AutomaticSize.Y
-main.Position = UDim2.new(0.5, -122, 0.24, 0)
+main.Position = UDim2.fromOffset(18, 60)
 main.BackgroundColor3 = BG
 main.BorderSizePixel = 0
+main.ClipsDescendants = false
 main.Parent = gui
+
+local limit = Instance.new("UISizeConstraint")
+limit.MaxSize = Vector2.new(WIDTH, 760)
+limit.Parent = main
 
 local mc = Instance.new("UICorner"); mc.CornerRadius = UDim.new(0, 8); mc.Parent = main
 local ms = Instance.new("UIStroke");  ms.Color = Color3.fromRGB(50, 50, 50); ms.Parent = main
@@ -810,20 +805,31 @@ mpad.PaddingTop, mpad.PaddingBottom = UDim.new(0, 10), UDim.new(0, 10)
 mpad.Parent = main
 
 local top = Instance.new("Frame")
-top.Size = UDim2.new(1, 0, 0, 20)
+top.Size = UDim2.new(1, 0, 0, 18)
 top.BackgroundTransparency = 1
 top.LayoutOrder = 1
 top.Parent = main
 
 local title = Instance.new("TextLabel")
-title.Size = UDim2.fromScale(1, 1)
+title.Size = UDim2.new(1, -20, 1, 0)
 title.BackgroundTransparency = 1
 title.Font = Enum.Font.GothamMedium
-title.TextSize = 13
+title.TextSize = 12
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.TextColor3 = TXT
 title.Text = "sleepvd"
 title.Parent = top
+
+local close = Instance.new("TextButton")
+close.Size = UDim2.fromOffset(16, 16)
+close.Position = UDim2.new(1, -16, 0, 1)
+close.BackgroundTransparency = 1
+close.Font = Enum.Font.Gotham
+close.TextSize = 12
+close.TextColor3 = SUB
+close.Text = "x"
+close.Parent = top
+close.MouseButton1Click:Connect(function() main.Visible = false end)
 
 local body = Instance.new("Frame")
 body.Size = UDim2.new(1, 0, 0, 0)
@@ -833,7 +839,7 @@ body.LayoutOrder = 2
 body.Parent = main
 
 local blay = Instance.new("UIListLayout")
-blay.Padding = UDim.new(0, 3)
+blay.Padding = UDim.new(0, 2)
 blay.SortOrder = Enum.SortOrder.LayoutOrder
 blay.Parent = body
 
@@ -845,8 +851,8 @@ local function refresh(id)
     local on = State.enabled[id]
     if sw then sw.BackgroundColor3 = State.colors[id] end
     if lb then lb.TextColor3 = on and TXT or SUB end
-    if tg then tg.BackgroundColor3 = on and Color3.fromRGB(56, 56, 56) or Color3.fromRGB(36, 36, 36) end
-    if dt then dt.BackgroundColor3 = on and Color3.fromRGB(232, 232, 232) or Color3.fromRGB(94, 94, 94) end
+    if tg then tg.BackgroundColor3 = on and Color3.fromRGB(58, 58, 58) or Color3.fromRGB(36, 36, 36) end
+    if dt then dt.BackgroundColor3 = on and Color3.fromRGB(234, 234, 234) or Color3.fromRGB(94, 94, 94) end
     if b then
         local k = State.binds[id]
         b.Text = listening == id and "..." or (k and k.Name or "-")
@@ -881,23 +887,23 @@ end
 
 local function section(label)
     local f = Instance.new("Frame")
-    f.Size = UDim2.new(1, 0, 0, 16)
+    f.Size = UDim2.new(1, 0, 0, 15)
     f.BackgroundTransparency = 1
     f.Parent = body
 
     local t = Instance.new("TextLabel")
-    t.Size = UDim2.fromOffset(80, 16)
+    t.Size = UDim2.fromOffset(70, 15)
     t.BackgroundTransparency = 1
     t.Font = Enum.Font.GothamBold
     t.TextSize = 9
     t.TextXAlignment = Enum.TextXAlignment.Left
-    t.TextColor3 = Color3.fromRGB(112, 112, 112)
+    t.TextColor3 = Color3.fromRGB(110, 110, 110)
     t.Text = label
     t.Parent = f
 
     local line = Instance.new("Frame")
-    line.Size = UDim2.new(1, -86, 0, 1)
-    line.Position = UDim2.fromOffset(86, 8)
+    line.Size = UDim2.new(1, -76, 0, 1)
+    line.Position = UDim2.fromOffset(76, 7)
     line.BackgroundColor3 = Color3.fromRGB(42, 42, 42)
     line.BorderSizePixel = 0
     line.Parent = f
@@ -912,13 +918,14 @@ local function baseRow(id, label, height)
     local rc = Instance.new("UICorner"); rc.CornerRadius = UDim.new(0, 5); rc.Parent = r
 
     local txt = Instance.new("TextLabel")
-    txt.Size = UDim2.new(1, -108, 0, height or 24)
+    txt.Size = UDim2.new(1, -112, 0, height or 24)
     txt.Position = UDim2.fromOffset(10, 0)
     txt.BackgroundTransparency = 1
     txt.Font = Enum.Font.Gotham
     txt.TextSize = 11
     txt.TextXAlignment = Enum.TextXAlignment.Left
     txt.TextColor3 = SUB
+    txt.TextTruncate = Enum.TextTruncate.AtEnd
     txt.Text = label
     txt.Parent = r
     Labels[id] = txt
@@ -933,13 +940,14 @@ end
 
 local function bindButton(r, id)
     local b = Instance.new("TextButton")
-    b.Size = UDim2.fromOffset(40, 16)
-    b.Position = UDim2.new(1, -48, 0.5, -8)
+    b.Size = UDim2.fromOffset(44, 16)
+    b.Position = UDim2.new(1, -52, 0.5, -8)
     b.BackgroundColor3 = Color3.fromRGB(44, 44, 44)
     b.BorderSizePixel = 0
     b.Font = Enum.Font.Gotham
-    b.TextSize = 10
+    b.TextSize = 9
     b.TextColor3 = Color3.fromRGB(104, 104, 104)
+    b.TextTruncate = Enum.TextTruncate.AtEnd
     b.Text = "-"
     b.AutoButtonColor = false
     b.Parent = r
@@ -959,7 +967,7 @@ end
 local function toggleButton(r, id)
     local tg = Instance.new("TextButton")
     tg.Size = UDim2.fromOffset(18, 18)
-    tg.Position = UDim2.new(1, -74, 0.5, -9)
+    tg.Position = UDim2.new(1, -78, 0.5, -9)
     tg.BackgroundColor3 = Color3.fromRGB(36, 36, 36)
     tg.BorderSizePixel = 0
     tg.Text = ""
@@ -987,7 +995,7 @@ local function row(id, label, swatch)
     if swatch then
         local sw = Instance.new("TextButton")
         sw.Size = UDim2.fromOffset(14, 14)
-        sw.Position = UDim2.new(1, -96, 0.5, -7)
+        sw.Position = UDim2.new(1, -102, 0.5, -7)
         sw.BackgroundColor3 = State.colors[id]
         sw.BorderSizePixel = 0
         sw.Text = ""
@@ -998,7 +1006,7 @@ local function row(id, label, swatch)
         Swatches[id] = sw
         sw.MouseButton1Click:Connect(function()
             local ap = sw.AbsolutePosition
-            openPicker(id, Vector2.new(math.min(ap.X, gui.AbsoluteSize.X - 180), ap.Y + 18))
+            openPicker(id, Vector2.new(math.clamp(ap.X - 60, 4, viewport().X - 180), ap.Y + 18))
         end)
     end
 end
@@ -1009,8 +1017,8 @@ local function sliderRow(id, label, min, max, get, set, fmt)
     bindButton(r, id)
 
     local val = Instance.new("TextLabel")
-    val.Size = UDim2.fromOffset(32, 14)
-    val.Position = UDim2.new(1, -108, 0, 5)
+    val.Size = UDim2.fromOffset(34, 14)
+    val.Position = UDim2.new(1, -112, 0, 5)
     val.BackgroundTransparency = 1
     val.Font = Enum.Font.Gotham
     val.TextSize = 11
@@ -1065,8 +1073,8 @@ end
 local function cycleRow(id, label, options, get, set)
     local r = baseRow(id, label)
     local btn = Instance.new("TextButton")
-    btn.Size = UDim2.fromOffset(100, 16)
-    btn.Position = UDim2.new(1, -108, 0.5, -8)
+    btn.Size = UDim2.fromOffset(104, 16)
+    btn.Position = UDim2.new(1, -112, 0.5, -8)
     btn.BackgroundColor3 = Color3.fromRGB(44, 44, 44)
     btn.BorderSizePixel = 0
     btn.Font = Enum.Font.Gotham
@@ -1262,9 +1270,17 @@ UIS.InputEnded:Connect(function(i)
 end)
 
 ---------------------------------------------------------------------------
--- DRAG WINDOW
+-- DRAG + CLAMP
 ---------------------------------------------------------------------------
 local dragStart, startPos
+
+local function clampPos(x, y)
+    local vp = viewport()
+    local w = main.AbsoluteSize.X
+    local h = main.AbsoluteSize.Y
+    return math.clamp(x, 0, math.max(vp.X - w, 0)), math.clamp(y, 0, math.max(vp.Y - h, 0))
+end
+
 top.InputBegan:Connect(function(i)
     if i.UserInputType == Enum.UserInputType.MouseButton1 then
         dragStart = i.Position
@@ -1273,14 +1289,19 @@ top.InputBegan:Connect(function(i)
 end)
 
 UIS.InputChanged:Connect(function(i)
-    if dragStart and i.UserInputType == Enum.UserInputType.MouseMovement then
-        local d = i.Position - dragStart
-        main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
-    end
+    if not dragStart or i.UserInputType ~= Enum.UserInputType.MouseMovement then return end
+    local d = i.Position - dragStart
+    local x, y = clampPos(startPos.X.Offset + d.X, startPos.Y.Offset + d.Y)
+    main.Position = UDim2.fromOffset(x, y)
 end)
 
 UIS.InputEnded:Connect(function(i)
     if i.UserInputType == Enum.UserInputType.MouseButton1 then dragStart = nil end
+end)
+
+WS:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+    local x, y = clampPos(main.Position.X.Offset, main.Position.Y.Offset)
+    main.Position = UDim2.fromOffset(x, y)
 end)
 
 ---------------------------------------------------------------------------
@@ -1301,7 +1322,12 @@ UIS.InputBegan:Connect(function(i, gpe)
         if k == i.KeyCode then
             if id == "menu" then
                 main.Visible = not main.Visible
-                if not main.Visible then closePicker() end
+                if main.Visible then
+                    local x, y = clampPos(main.Position.X.Offset, main.Position.Y.Offset)
+                    main.Position = UDim2.fromOffset(x, y)
+                else
+                    closePicker()
+                end
             else
                 setEnabled(id, not State.enabled[id])
             end
