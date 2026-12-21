@@ -1,13 +1,14 @@
 --[[ sleepvd ]]
 if getgenv and getgenv().sleepvd_unload then pcall(getgenv().sleepvd_unload) end
 
-local Players = game:GetService("Players")
-local RS      = game:GetService("RunService")
-local UIS     = game:GetService("UserInputService")
-local WS      = game:GetService("Workspace")
-local HS      = game:GetService("HttpService")
-local CS      = game:GetService("CollectionService")
-local TS      = game:GetService("TweenService")
+local Players  = game:GetService("Players")
+local RS       = game:GetService("RunService")
+local UIS      = game:GetService("UserInputService")
+local WS       = game:GetService("Workspace")
+local HS       = game:GetService("HttpService")
+local CS       = game:GetService("CollectionService")
+local TS       = game:GetService("TweenService")
+local Lighting = game:GetService("Lighting")
 
 local LP     = Players.LocalPlayer
 local Camera = WS.CurrentCamera
@@ -30,12 +31,13 @@ local FEATURES = {
 local State = {
     enabled = {}, binds = {}, colors = {},
     fov = 70, labels = true,
+    cap = 240, shadows = false, fx = false, parts = false,
 }
 for _, f in ipairs(FEATURES) do
     State.enabled[f.id] = false
     State.colors[f.id]  = f.def
 end
-for _, id in ipairs({"fov", "labels", "menu", "noslow", "snap", "headless", "korblox"}) do
+for _, id in ipairs({"fov", "labels", "menu", "noslow", "snap", "headless", "korblox", "boost", "shadows", "fx", "parts"}) do
     State.enabled[id] = false
 end
 State.enabled.labels = true
@@ -47,7 +49,7 @@ State.binds.menu = Enum.KeyCode.RightShift
 local PATH = "sleepvd.json"
 
 local function save()
-    local d = {enabled = {}, binds = {}, colors = {}, fov = State.fov}
+    local d = {enabled = {}, binds = {}, colors = {}, fov = State.fov, cap = State.cap}
     for k, v in pairs(State.enabled) do d.enabled[k] = v end
     for k, v in pairs(State.binds)   do d.binds[k]   = v.Name end
     for k, v in pairs(State.colors)  do d.colors[k]  = {math.floor(v.R * 255), math.floor(v.G * 255), math.floor(v.B * 255)} end
@@ -67,6 +69,7 @@ local function load()
         end
     end
     if type(d.fov) == "number" then State.fov = math.clamp(d.fov, 40, 120) end
+    if type(d.cap) == "number" then State.cap = math.clamp(d.cap, 30, 360) end
 end
 load()
 
@@ -89,7 +92,7 @@ local function isKiller(plr, char)
 end
 
 ---------------------------------------------------------------------------
--- ДОВОРОТ (мгновенный разворот персонажа по камере)
+-- SNAP TURN
 ---------------------------------------------------------------------------
 local function snapStep()
     if not State.enabled.snap then return end
@@ -106,7 +109,7 @@ local function snapStep()
 end
 
 ---------------------------------------------------------------------------
--- БЕЗ ЗАМЕДЛЕНИЯ НА ПОВОРОТЕ
+-- NO TURN SLOW
 ---------------------------------------------------------------------------
 local Turn = {base = nil}
 
@@ -122,7 +125,6 @@ local function turnAssist()
     if Turn.base < 1 then Turn.base = 16 end
 
     if hum.MoveDirection.Magnitude < 0.1 then return end
-
     if hum.WalkSpeed < Turn.base - 0.4 then hum.WalkSpeed = Turn.base end
 
     local want = hum.MoveDirection.Unit * Turn.base
@@ -153,12 +155,13 @@ Camera:GetPropertyChangedSignal("FieldOfView"):Connect(function()
 end)
 
 ---------------------------------------------------------------------------
--- COSMETICS: HEADLESS / KORBLOX
+-- COSMETICS
 ---------------------------------------------------------------------------
 local OrigT = "svd_origT"
 local KOR   = "svd_korblox"
 local LEG_MESH = "rbxassetid://101851696"
 local LEG_TEX  = "rbxassetid://101851254"
+local KOR_LIFT = 0.14
 
 local function setHidden(inst, on)
     if not inst then return end
@@ -218,8 +221,6 @@ local function clearKorblox(char)
     if not char then return end
     local p = char:FindFirstChild(KOR)
     if p then pcall(function() p:Destroy() end) end
-    local cm = char:FindFirstChild("svd_korblox_cm")
-    if cm then pcall(function() cm:Destroy() end) end
     local up, low, foot = rightLeg(char)
     setHidden(up, false)
     setHidden(low, false)
@@ -227,20 +228,20 @@ local function clearKorblox(char)
 end
 
 local function buildKorblox(char, up, low, foot)
-    local top = up.CFrame * CFrame.new(0, up.Size.Y / 2, 0)
+    local top = up.CFrame * CFrame.new(0, up.Size.Y / 2 + KOR_LIFT, 0)
     local bottom
     if foot then
-        bottom = foot.CFrame * CFrame.new(0, -foot.Size.Y / 2, 0)
+        bottom = foot.CFrame * CFrame.new(0, -foot.Size.Y / 2 + KOR_LIFT, 0)
     elseif low then
-        bottom = low.CFrame * CFrame.new(0, -low.Size.Y / 2, 0)
+        bottom = low.CFrame * CFrame.new(0, -low.Size.Y / 2 + KOR_LIFT, 0)
     else
-        bottom = up.CFrame * CFrame.new(0, -up.Size.Y, 0)
+        bottom = up.CFrame * CFrame.new(0, -up.Size.Y + KOR_LIFT, 0)
     end
     local a, b = top.Position, bottom.Position
     local delta = a - b
     local len = math.clamp(delta.Magnitude, 0.5, 9)
     local upv = delta.Magnitude > 1e-3 and delta.Unit or Vector3.new(0, 1, 0)
-    local mid = (a + b) / 2
+    local mid = (a + b) / 2 + Vector3.new(0, KOR_LIFT, 0)
     local w = math.clamp(math.max(up.Size.X, up.Size.Z) * 1.05, 0.3, 1.2)
 
     local part = Instance.new("Part")
@@ -249,7 +250,6 @@ local function buildKorblox(char, up, low, foot)
     sm.MeshType = Enum.MeshType.FileMesh
     sm.MeshId = LEG_MESH
     sm.TextureId = LEG_TEX
-    sm.Scale = Vector3.new(1, 1, 1)
     part.Size = Vector3.new(w, len, w)
     part.CFrame = CFrame.lookAt(mid, mid + up.CFrame.RightVector, upv)
     part.Anchored = false
@@ -307,19 +307,196 @@ local function korTick()
     if foot and foot.Transparency < 1 then setHidden(foot, true) end
 end
 
-LP.CharacterAdded:Connect(function(char)
-    task.spawn(function()
-        char:WaitForChild("Humanoid", 6)
-        task.wait(0.5)
-        Turn.base = nil
-        if State.enabled.headless then pcall(applyHeadless, true) end
-        if State.enabled.korblox then pcall(applyKorblox, true) end
-        if State.enabled.snap then
-            local hum = char:FindFirstChildOfClass("Humanoid")
-            if hum then hum.AutoRotate = false end
-        end
+---------------------------------------------------------------------------
+-- SKY PRESETS
+---------------------------------------------------------------------------
+local NIGHT = {
+    Bk = "rbxassetid://159454299", Dn = "rbxassetid://159454296",
+    Ft = "rbxassetid://159454293", Lf = "rbxassetid://159454290",
+    Rt = "rbxassetid://159454287", Up = "rbxassetid://159454284",
+}
+local CLASSIC = {
+    Bk = "rbxasset://textures/sky/sky512_bk.tex", Dn = "rbxasset://textures/sky/sky512_dn.tex",
+    Ft = "rbxasset://textures/sky/sky512_ft.tex", Lf = "rbxasset://textures/sky/sky512_lf.tex",
+    Rt = "rbxasset://textures/sky/sky512_rt.tex", Up = "rbxasset://textures/sky/sky512_up.tex",
+}
+
+local PRESETS = {
+    night    = {set = NIGHT,   clock = 1,    stars = 800,  fog = 700,  tint = Color3.fromRGB(0, 0, 0),       ambient = Color3.fromRGB(12, 12, 20),  outdoor = Color3.fromRGB(20, 20, 32),  brightness = 1.0},
+    space    = {set = NIGHT,   clock = 0,    stars = 3000, fog = 6000, tint = Color3.fromRGB(0, 0, 0),       ambient = Color3.fromRGB(0, 0, 0),     outdoor = Color3.fromRGB(10, 10, 18),  brightness = 0.4},
+    sunset   = {set = NIGHT,   clock = 18.2, stars = 150,  fog = 1500, tint = Color3.fromRGB(60, 30, 24),    ambient = Color3.fromRGB(42, 22, 26),  outdoor = Color3.fromRGB(84, 46, 40),  brightness = 1.2},
+    dusk     = {set = CLASSIC, clock = 17.6, stars = 60,   fog = 1800, tint = Color3.fromRGB(70, 55, 80),    ambient = Color3.fromRGB(45, 38, 55),  outdoor = Color3.fromRGB(70, 55, 80),  brightness = 1.1},
+    classic  = {set = CLASSIC, clock = 14,   stars = 0,    fog = 6000, tint = Color3.fromRGB(140, 170, 200), ambient = nil,                          outdoor = nil,                         brightness = 2.0},
+    overcast = {set = CLASSIC, clock = 13,   stars = 0,    fog = 800,  tint = Color3.fromRGB(118, 122, 130), ambient = Color3.fromRGB(70, 72, 78),  outdoor = Color3.fromRGB(92, 94, 100), brightness = 1.4},
+    void     = {set = nil,     clock = 1,    stars = 0,    fog = 600,  tint = Color3.fromRGB(0, 0, 0),       ambient = Color3.fromRGB(0, 0, 0),     outdoor = Color3.fromRGB(0, 0, 0),     brightness = 0.6},
+    inferno  = {set = nil,     clock = 17,   stars = 0,    fog = 420,  tint = Color3.fromRGB(72, 14, 8),     ambient = Color3.fromRGB(44, 12, 8),   outdoor = Color3.fromRGB(62, 20, 12),  brightness = 1.2},
+    ice      = {set = nil,     clock = 10,   stars = 0,    fog = 520,  tint = Color3.fromRGB(150, 180, 205), ambient = Color3.fromRGB(32, 42, 52),  outdoor = Color3.fromRGB(46, 62, 78),  brightness = 1.4},
+    matrix   = {set = nil,     clock = 2,    stars = 0,    fog = 460,  tint = Color3.fromRGB(6, 42, 12),     ambient = Color3.fromRGB(4, 18, 6),    outdoor = Color3.fromRGB(8, 30, 10),   brightness = 0.9},
+    blood    = {set = nil,     clock = 0,    stars = 0,    fog = 340,  tint = Color3.fromRGB(58, 6, 6),      ambient = Color3.fromRGB(30, 4, 4),    outdoor = Color3.fromRGB(44, 8, 8),    brightness = 0.8},
+}
+
+local SkySaved, OurSky, SkyMode, SkyFog = nil, nil, "off", 600
+
+local function saveLighting()
+    if SkySaved then return end
+    SkySaved = {
+        sky = Lighting:FindFirstChildOfClass("Sky"),
+        ambient = Lighting.Ambient,
+        outdoor = Lighting.OutdoorAmbient,
+        brightness = Lighting.Brightness,
+        fogColor = Lighting.FogColor,
+        fogStart = Lighting.FogStart,
+        fogEnd = Lighting.FogEnd,
+        clock = Lighting.ClockTime,
+    }
+end
+
+local function restoreLighting()
+    if OurSky then pcall(function() OurSky:Destroy() end) OurSky = nil end
+    if not SkySaved then return end
+    local s = SkySaved
+    SkySaved = nil
+    if s.sky and s.sky.Parent == nil then pcall(function() s.sky.Parent = Lighting end) end
+    pcall(function()
+        Lighting.Ambient = s.ambient
+        Lighting.OutdoorAmbient = s.outdoor
+        Lighting.Brightness = s.brightness
+        Lighting.FogColor = s.fogColor
+        Lighting.FogStart = s.fogStart
+        Lighting.FogEnd = s.fogEnd
+        Lighting.ClockTime = s.clock
     end)
-end)
+end
+
+local function applySky(mode)
+    local p = PRESETS[mode]
+    SkyMode = mode
+    if not p then
+        restoreLighting()
+        return
+    end
+    saveLighting()
+    if OurSky then pcall(function() OurSky:Destroy() end) OurSky = nil end
+    local gameSky = Lighting:FindFirstChildOfClass("Sky")
+    if gameSky and gameSky ~= SkySaved.sky then pcall(function() gameSky.Parent = nil end) end
+    if SkySaved.sky then pcall(function() SkySaved.sky.Parent = nil end) end
+
+    SkyFog = p.fog
+    if p.set then
+        OurSky = Instance.new("Sky")
+        OurSky.SkyboxBk = p.set.Bk
+        OurSky.SkyboxDn = p.set.Dn
+        OurSky.SkyboxFt = p.set.Ft
+        OurSky.SkyboxLf = p.set.Lf
+        OurSky.SkyboxRt = p.set.Rt
+        OurSky.SkyboxUp = p.set.Up
+        OurSky.StarCount = p.stars
+        OurSky.CelestialBodiesShown = true
+        OurSky.SunAngularSize = 11
+        OurSky.MoonAngularSize = 14
+        OurSky.Parent = Lighting
+    end
+
+    Lighting.ClockTime = p.clock
+    Lighting.Ambient = p.ambient or SkySaved.ambient
+    Lighting.OutdoorAmbient = p.outdoor or SkySaved.outdoor
+    Lighting.Brightness = p.brightness or SkySaved.brightness
+    Lighting.FogColor = p.tint
+    Lighting.FogStart = 0
+    Lighting.FogEnd = p.fog
+end
+
+local function skySync()
+    local p = PRESETS[SkyMode]
+    if not p then return end
+    if p.set and (not OurSky or not OurSky.Parent) then applySky(SkyMode) return end
+    if Lighting.FogEnd ~= SkyFog then Lighting.FogEnd = SkyFog end
+end
+
+---------------------------------------------------------------------------
+-- FPS BOOST
+---------------------------------------------------------------------------
+local Boost = {orig = nil, parts = {}, fx = {}}
+
+local function boostCapture()
+    if Boost.orig then return end
+    Boost.orig = {quality = settings().Rendering.QualityLevel, shadows = Lighting.GlobalShadows,
+                  diffuse = Lighting.EnvironmentDiffuseScale, spec = Lighting.EnvironmentSpecularScale}
+end
+
+local function setQuality(off)
+    if off then
+        boostCapture()
+        pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
+    elseif Boost.orig then
+        pcall(function() settings().Rendering.QualityLevel = Boost.orig.quality end)
+    end
+end
+
+local function setShadows(off)
+    if off then
+        boostCapture()
+        Lighting.GlobalShadows = false
+        Lighting.EnvironmentDiffuseScale = 0
+        Lighting.EnvironmentSpecularScale = 0
+    elseif Boost.orig then
+        Lighting.GlobalShadows = Boost.orig.shadows
+        Lighting.EnvironmentDiffuseScale = Boost.orig.diffuse
+        Lighting.EnvironmentSpecularScale = Boost.orig.spec
+    end
+end
+
+local function killFx(off)
+    if off then
+        for _, d in ipairs(Lighting:GetChildren()) do
+            if d:IsA("PostEffect") and d.Enabled then
+                d.Enabled = false
+                Boost.fx[#Boost.fx + 1] = d
+            end
+        end
+    else
+        for _, d in ipairs(Boost.fx) do
+            if d.Parent then pcall(function() d.Enabled = true end) end
+        end
+        table.clear(Boost.fx)
+    end
+end
+
+local function isFx(d)
+    return d:IsA("ParticleEmitter") or d:IsA("Beam") or d:IsA("Trail") or d:IsA("Smoke") or d:IsA("Fire") or d:IsA("Sparkles")
+end
+
+local function killParts(off)
+    if off then
+        local n = 0
+        for _, d in ipairs(WS:GetDescendants()) do
+            if isFx(d) and d.Enabled and not d:GetAttribute("svd_own") then
+                d.Enabled = false
+                Boost.parts[#Boost.parts + 1] = d
+                n = n + 1
+                if n > 4000 then break end
+            end
+        end
+    else
+        for _, d in ipairs(Boost.parts) do
+            if d.Parent then pcall(function() d.Enabled = true end) end
+        end
+        table.clear(Boost.parts)
+    end
+end
+
+local function setCap()
+    if setfpscap then pcall(setfpscap, State.enabled.boost and State.cap or 9999) end
+end
+
+local function syncBoost()
+    local on = State.enabled.boost
+    setQuality(on)
+    setShadows(on and State.enabled.shadows)
+    killFx(on and State.enabled.fx)
+    killParts(on and State.enabled.parts)
+    setCap()
+end
 
 ---------------------------------------------------------------------------
 -- ESP
@@ -390,9 +567,6 @@ local function espActive()
     return false
 end
 
----------------------------------------------------------------------------
--- OBJECT SCAN
----------------------------------------------------------------------------
 local function scanObjects()
     for _, f in ipairs(FEATURES) do
         if f.kind == "obj" and State.enabled[f.id] then
@@ -430,12 +604,19 @@ local function scanObjects()
 end
 
 ---------------------------------------------------------------------------
--- UPDATE
+-- UPDATE (пул таблиц, сортировка по таймеру)
 ---------------------------------------------------------------------------
-local list = {}
+local list, listN = {}, 0
+local sortAcc = 0
 
-local function add(adornee, pos, dist, id, ent, text)
-    list[#list + 1] = {a = adornee, p = pos, d = dist, id = id, e = ent, t = text}
+local function add(a, p, d, id, e, t)
+    listN = listN + 1
+    local it = list[listN]
+    if not it then
+        it = {}
+        list[listN] = it
+    end
+    it.a, it.p, it.d, it.id, it.e, it.t = a, p, d, id, e, t
 end
 
 local function entityGone(ent)
@@ -450,9 +631,9 @@ local function entityGone(ent)
     return not ent.Parent
 end
 
-local function updateESP()
+local function updateESP(dt)
     if not Camera then return end
-    table.clear(list)
+    listN = 0
 
     if not espActive() then
         for _, recs in pairs(Store) do
@@ -494,8 +675,7 @@ local function updateESP()
 
     for _, f in ipairs(FEATURES) do
         if f.kind == "obj" and State.enabled[f.id] then
-            local set = ObjStore[f.id]
-            for key in pairs(set) do
+            for key in pairs(ObjStore[f.id]) do
                 local rep = Rep[key] or (key:IsA("BasePart") and key)
                 if rep then
                     local ok, pos = pcall(function() return rep.Position end)
@@ -507,10 +687,17 @@ local function updateESP()
         end
     end
 
-    table.sort(list, function(a, b) return a.d < b.d end)
+    if listN > 1 then
+        for i = #list, listN + 1, -1 do list[i] = nil end
+        sortAcc = sortAcc + dt
+        if sortAcc > 0.15 then
+            sortAcc = 0
+            table.sort(list, function(a, b) return a.d < b.d end)
+        end
+    end
 
     local used = 0
-    for i = 1, math.min(#list, HL_MAX) do
+    for i = 1, math.min(listN, HL_MAX) do
         local it = list[i]
         if it.a then
             local hl = getHL(i)
@@ -522,7 +709,7 @@ local function updateESP()
     clearHL(used + 1)
 
     local labelsOn = State.enabled.labels
-    local cap = math.min(#list, 500)
+    local cap = math.min(listN, 400)
 
     for i = 1, cap do
         local it = list[i]
@@ -541,10 +728,16 @@ local function updateESP()
                 rec.dot.Radius = math.clamp(140 / math.max(it.d, 1), 2.5, 7)
                 rec.dot.Visible = true
                 if labelsOn then
-                    rec.name.Text = it.t
+                    if rec.nm ~= it.t then
+                        rec.nm = it.t
+                        rec.name.Text = it.t
+                    end
                     rec.name.Position = Vector2.new(x, y - 18)
                     rec.name.Visible = true
-                    rec.dist.Text = math.floor(it.d) .. "m"
+                    if not rec.dt or frame - rec.dt > 0.2 then
+                        rec.dt = frame
+                        rec.dist.Text = math.floor(it.d) .. "m"
+                    end
                     rec.dist.Position = Vector2.new(x, y + 6)
                     rec.dist.Visible = true
                 else
@@ -583,20 +776,20 @@ end
 -- UI
 ---------------------------------------------------------------------------
 local BG     = Color3.fromRGB(8, 12, 16)
+local SIDE   = Color3.fromRGB(11, 16, 21)
 local ROW    = Color3.fromRGB(14, 21, 27)
 local CHIP   = Color3.fromRGB(23, 35, 44)
 local LINE   = Color3.fromRGB(32, 60, 74)
 local TXT    = Color3.fromRGB(214, 240, 248)
 local SUB    = Color3.fromRGB(104, 140, 156)
 local ACCENT = Color3.fromRGB(0, 220, 240)
-local COLW   = 196
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "sleepvd"
 gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = true
 gui.DisplayOrder = 5000
-gui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
+gui.Parent = (gethui and gethui()) or game:GetService("CoreGUI") or game:GetService("CoreGui")
 
 local function viewport()
     local cam = WS.CurrentCamera
@@ -604,48 +797,32 @@ local function viewport()
 end
 
 local main = Instance.new("Frame")
-main.Size = UDim2.fromOffset(660, 0)
-main.AutomaticSize = Enum.AutomaticSize.Y
+main.Size = UDim2.fromOffset(600, 400)
 main.Position = UDim2.fromOffset(18, 60)
 main.BackgroundColor3 = BG
 main.BorderSizePixel = 0
 main.Parent = gui
 
-local limit = Instance.new("UISizeConstraint")
-limit.MaxSize = Vector2.new(660, 720)
-limit.Parent = main
-
 local mc = Instance.new("UICorner"); mc.CornerRadius = UDim.new(0, 14); mc.Parent = main
 local ms = Instance.new("UIStroke");  ms.Color = LINE; ms.Thickness = 1.5; ms.Parent = main
 local mscale = Instance.new("UIScale"); mscale.Parent = main
 
-local mlay = Instance.new("UIListLayout")
-mlay.SortOrder = Enum.SortOrder.LayoutOrder
-mlay.Padding = UDim.new(0, 8)
-mlay.Parent = main
-
-local mpad = Instance.new("UIPadding")
-mpad.PaddingLeft, mpad.PaddingRight = UDim.new(0, 14), UDim.new(0, 14)
-mpad.PaddingTop, mpad.PaddingBottom = UDim.new(0, 14), UDim.new(0, 14)
-mpad.Parent = main
-
 local top = Instance.new("Frame")
-top.Size = UDim2.new(1, 0, 0, 30)
+top.Size = UDim2.new(1, 0, 0, 34)
 top.BackgroundTransparency = 1
-top.LayoutOrder = 1
 top.Parent = main
 
 local dot = Instance.new("Frame")
 dot.Size = UDim2.fromOffset(8, 8)
-dot.Position = UDim2.fromOffset(0, 5)
+dot.Position = UDim2.fromOffset(14, 7)
 dot.BackgroundColor3 = ACCENT
 dot.BorderSizePixel = 0
 dot.Parent = top
 local dotc = Instance.new("UICorner"); dotc.CornerRadius = UDim.new(1, 0); dotc.Parent = dot
 
 local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -40, 0, 16)
-title.Position = UDim2.fromOffset(14, 1)
+title.Size = UDim2.new(1, -60, 0, 16)
+title.Position = UDim2.fromOffset(28, 3)
 title.BackgroundTransparency = 1
 title.Font = Enum.Font.GothamBold
 title.TextSize = 13
@@ -655,8 +832,8 @@ title.Text = "sleepvd"
 title.Parent = top
 
 local subtitle = Instance.new("TextLabel")
-subtitle.Size = UDim2.new(1, -40, 0, 12)
-subtitle.Position = UDim2.fromOffset(14, 16)
+subtitle.Size = UDim2.new(1, -60, 0, 12)
+subtitle.Position = UDim2.fromOffset(28, 18)
 subtitle.BackgroundTransparency = 1
 subtitle.Font = Enum.Font.Gotham
 subtitle.TextSize = 9
@@ -667,7 +844,7 @@ subtitle.Parent = top
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(20, 20)
-close.Position = UDim2.new(1, -20, 0, 5)
+close.Position = UDim2.new(1, -32, 0, 7)
 close.BackgroundColor3 = CHIP
 close.BorderSizePixel = 0
 close.Font = Enum.Font.GothamBold
@@ -680,17 +857,88 @@ local cc = Instance.new("UICorner"); cc.CornerRadius = UDim.new(1, 0); cc.Parent
 close.MouseButton1Click:Connect(function() main.Visible = false end)
 
 local body = Instance.new("Frame")
-body.Size = UDim2.new(1, 0, 0, 0)
-body.AutomaticSize = Enum.AutomaticSize.Y
+body.Size = UDim2.new(1, -20, 1, -48)
+body.Position = UDim2.fromOffset(10, 40)
 body.BackgroundTransparency = 1
-body.LayoutOrder = 2
 body.Parent = main
 
-local blay = Instance.new("UIListLayout")
-blay.FillDirection = Enum.FillDirection.Horizontal
-blay.Padding = UDim.new(0, 6)
-blay.SortOrder = Enum.SortOrder.LayoutOrder
-blay.Parent = body
+local side = Instance.new("Frame")
+side.Size = UDim2.fromOffset(126, 1)
+side.BackgroundColor3 = SIDE
+side.BorderSizePixel = 0
+side.Parent = body
+local sc = Instance.new("UICorner"); sc.CornerRadius = UDim.new(0, 10); sc.Parent = side
+local ss = Instance.new("UIStroke"); ss.Color = LINE; ss.Thickness = 1; ss.Parent = side
+local slay = Instance.new("UIListLayout")
+slay.Padding = UDim.new(0, 3)
+slay.SortOrder = Enum.SortOrder.LayoutOrder
+slay.Parent = side
+local spad = Instance.new("UIPadding")
+spad.PaddingLeft, spad.PaddingRight = UDim.new(0, 5), UDim.new(0, 5)
+spad.PaddingTop, spad.PaddingBottom = UDim.new(0, 6), UDim.new(0, 6)
+spad.Parent = side
+
+local content = Instance.new("Frame")
+content.Size = UDim2.new(1, -134, 1, 0)
+content.Position = UDim2.fromOffset(134, 0)
+content.BackgroundTransparency = 1
+content.Parent = body
+
+local pages, tabs = {}, {}
+
+local function page(id)
+    local f = Instance.new("ScrollingFrame")
+    f.Size = UDim2.fromScale(1, 1)
+    f.BackgroundTransparency = 1
+    f.BorderSizePixel = 0
+    f.ScrollBarThickness = 2
+    f.ScrollBarImageColor3 = ACCENT
+    f.ScrollBarImageTransparency = 0.4
+    f.CanvasSize = UDim2.new()
+    f.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    f.Visible = false
+    f.Parent = content
+    local l = Instance.new("UIListLayout")
+    l.Padding = UDim.new(0, 4)
+    l.SortOrder = Enum.SortOrder.LayoutOrder
+    l.Parent = f
+    pages[id] = f
+    return f
+end
+
+local activeTab
+
+local function setTab(id)
+    activeTab = id
+    for k, p in pairs(pages) do p.Visible = (k == id) end
+    for k, b in pairs(tabs) do
+        if k == id then
+            b.BackgroundColor3 = ACCENT
+            b.TextColor3 = BG
+        else
+            b.BackgroundColor3 = CHIP
+            b.TextColor3 = SUB
+        end
+    end
+end
+
+local function tab(id, label, order)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(1, 0, 0, 26)
+    b.BackgroundColor3 = CHIP
+    b.BorderSizePixel = 0
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = 10
+    b.TextColor3 = SUB
+    b.Text = label
+    b.AutoButtonColor = false
+    b.LayoutOrder = order
+    b.Parent = side
+    local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(0, 7); bc.Parent = b
+    tabs[id] = b
+    b.MouseButton1Click:Connect(function() setTab(id) end)
+    page(id)
+end
 
 local Swatches, Binds, Toggles, Labels, Knobs, Values, TrackApply = {}, {}, {}, {}, {}, {}, {}
 local listening, dragTrack
@@ -716,7 +964,10 @@ local function refresh(id)
         b.TextColor3 = k and TXT or SUB
     end
     local v = Values[id]
-    if v and id == "fov" then v.Text = tostring(math.floor(State.fov)) end
+    if v then
+        if id == "fov" then v.Text = tostring(math.floor(State.fov))
+        elseif id == "cap" then v.Text = tostring(math.floor(State.cap)) end
+    end
 end
 
 local handlers = {
@@ -729,6 +980,10 @@ local handlers = {
     end,
     headless = function(v) pcall(applyHeadless, v) end,
     korblox  = function(v) pcall(applyKorblox, v) end,
+    boost    = function() syncBoost() end,
+    shadows  = function() syncBoost() end,
+    fx       = function() syncBoost() end,
+    parts    = function() syncBoost() end,
 }
 for _, id in ipairs({"Pallets", "Windows", "Generators", "Exits"}) do
     handlers[id] = function() scanObjects() end
@@ -754,20 +1009,6 @@ local function hitButton(row, pos)
     return false
 end
 
-local function column(order)
-    local c = Instance.new("Frame")
-    c.Size = UDim2.fromOffset(COLW, 0)
-    c.AutomaticSize = Enum.AutomaticSize.Y
-    c.BackgroundTransparency = 1
-    c.LayoutOrder = order
-    c.Parent = body
-    local l = Instance.new("UIListLayout")
-    l.Padding = UDim.new(0, 4)
-    l.SortOrder = Enum.SortOrder.LayoutOrder
-    l.Parent = c
-    return c
-end
-
 local function section(col, label)
     local f = Instance.new("Frame")
     f.Size = UDim2.new(1, 0, 0, 16)
@@ -775,7 +1016,7 @@ local function section(col, label)
     f.Parent = col
 
     local t = Instance.new("TextLabel")
-    t.Size = UDim2.fromOffset(90, 16)
+    t.Size = UDim2.fromOffset(110, 16)
     t.BackgroundTransparency = 1
     t.Font = Enum.Font.GothamBold
     t.TextSize = 9
@@ -785,8 +1026,8 @@ local function section(col, label)
     t.Parent = f
 
     local line = Instance.new("Frame")
-    line.Size = UDim2.new(1, -96, 0, 1)
-    line.Position = UDim2.fromOffset(96, 8)
+    line.Size = UDim2.new(1, -116, 0, 1)
+    line.Position = UDim2.fromOffset(116, 8)
     line.BackgroundColor3 = LINE
     line.BorderSizePixel = 0
     line.Parent = f
@@ -795,13 +1036,13 @@ end
 local function baseRow(col, id, label, height, variant)
     local h = height or 30
     local r = Instance.new("Frame")
-    r.Size = UDim2.new(1, 0, 0, h)
+    r.Size = UDim2.new(1, -6, 0, h)
     r.BackgroundColor3 = ROW
     r.BorderSizePixel = 0
     r.Parent = col
     local rc = Instance.new("UICorner"); rc.CornerRadius = UDim.new(0, 8); rc.Parent = r
     local rs = Instance.new("UIStroke"); rs.Color = LINE; rs.Thickness = 1; rs.Parent = r
-    local sc = Instance.new("UIScale"); sc.Parent = r
+    local sca = Instance.new("UIScale"); sca.Parent = r
 
     local txt = Instance.new("TextLabel")
     if variant == "slider" then
@@ -830,10 +1071,10 @@ local function baseRow(col, id, label, height, variant)
         setEnabled(id, not State.enabled[id])
     end)
     r.MouseEnter:Connect(function()
-        TS:Create(sc, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1.015}):Play()
+        TS:Create(sca, TweenInfo.new(0.18, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1.015}):Play()
     end)
     r.MouseLeave:Connect(function()
-        TS:Create(sc, TweenInfo.new(0.18), {Scale = 1}):Play()
+        TS:Create(sca, TweenInfo.new(0.18), {Scale = 1}):Play()
     end)
     return r
 end
@@ -903,7 +1144,7 @@ local function row(col, id, label, swatch)
         sw.AutoButtonColor = false
         sw.Parent = r
         local sc2 = Instance.new("UICorner"); sc2.CornerRadius = UDim.new(1, 0); sc2.Parent = sw
-        local ss = Instance.new("UIStroke"); ss.Color = LINE; ss.Parent = sw
+        local sst = Instance.new("UIStroke"); sst.Color = LINE; sst.Parent = sw
         Swatches[id] = sw
         sw.MouseButton1Click:Connect(function()
             local ap = sw.AbsolutePosition
@@ -975,26 +1216,84 @@ local function sliderRow(col, id, label, min, max, get, set, fmt)
     end)
 end
 
-local colEsp = column(1)
-section(colEsp, "esp")
-for _, f in ipairs(FEATURES) do row(colEsp, f.id, f.label, true) end
-row(colEsp, "labels", "labels", false)
+---------------------------------------------------------------------------
+-- PAGES
+---------------------------------------------------------------------------
+tab("esp", "esp", 1)
+local pEsp = pages.esp
+section(pEsp, "esp")
+for _, f in ipairs(FEATURES) do row(pEsp, f.id, f.label, true) end
+row(pEsp, "labels", "labels", false)
 
-local colPlayer = column(2)
-section(colPlayer, "player")
-row(colPlayer, "noslow", "no turn slow", false)
-row(colPlayer, "snap", "snap turn", false)
-sliderRow(colPlayer, "fov", "fov", 40, 120, function() return State.fov end, function(v)
+tab("player", "player", 2)
+local pPlayer = pages.player
+section(pPlayer, "player")
+row(pPlayer, "noslow", "no turn slow", false)
+row(pPlayer, "snap", "snap turn", false)
+sliderRow(pPlayer, "fov", "fov", 40, 120, function() return State.fov end, function(v)
     State.fov = v
     if State.enabled.fov then applyFov() end
 end)
 
-local colLook = column(3)
-section(colLook, "look")
-row(colLook, "headless", "headless", false)
-row(colLook, "korblox", "korblox leg", false)
-section(colLook, "menu")
-row(colLook, "menu", "menu", false)
+tab("look", "look", 3)
+local pLook = pages.look
+section(pLook, "look")
+row(pLook, "headless", "headless", false)
+row(pLook, "korblox", "korblox leg", false)
+section(pLook, "menu")
+row(pLook, "menu", "menu", false)
+
+tab("sky", "sky", 4)
+local pSky = pages.sky
+section(pSky, "sky presets")
+local skyGrid = Instance.new("Frame")
+skyGrid.Size = UDim2.new(1, -6, 0, 0)
+skyGrid.AutomaticSize = Enum.AutomaticSize.Y
+skyGrid.BackgroundTransparency = 1
+skyGrid.Parent = pSky
+local sg = Instance.new("UIGridLayout")
+sg.CellSize = UDim2.new(0.333, -4, 0, 26)
+sg.CellPadding = UDim2.fromOffset(4, 4)
+sg.Parent = skyGrid
+
+local function chip(parent, text, cb)
+    local b = Instance.new("TextButton")
+    b.BackgroundColor3 = CHIP
+    b.BorderSizePixel = 0
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = 9
+    b.TextColor3 = TXT
+    b.Text = text
+    b.AutoButtonColor = false
+    b.Parent = parent
+    local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(0, 7); bc.Parent = b
+    b.MouseButton1Click:Connect(function()
+        pcall(cb)
+        TS:Create(b, TweenInfo.new(0.12), {BackgroundColor3 = ACCENT, TextColor3 = BG}):Play()
+        task.delay(0.2, function()
+            TS:Create(b, TweenInfo.new(0.25), {BackgroundColor3 = CHIP, TextColor3 = TXT}):Play()
+        end)
+    end)
+end
+
+chip(skyGrid, "off", function() applySky("off") end)
+for _, name in ipairs({"night", "space", "sunset", "dusk", "classic", "overcast", "void", "inferno", "ice", "matrix", "blood"}) do
+    chip(skyGrid, name, function() applySky(name) end)
+end
+
+tab("fps", "fps", 5)
+local pFps = pages.fps
+section(pFps, "fps boost")
+row(pFps, "boost", "fps boost", false)
+row(pFps, "shadows", "shadows off", false)
+row(pFps, "fx", "effects off", false)
+row(pFps, "parts", "particles off", false)
+sliderRow(pFps, "cap", "fps cap", 30, 360, function() return State.cap end, function(v)
+    State.cap = v
+    setCap()
+end)
+
+setTab("esp")
 
 ---------------------------------------------------------------------------
 -- COLOR PICKER
@@ -1199,8 +1498,8 @@ UIS.InputBegan:Connect(function(i, gpe)
             if id == "menu" then
                 main.Visible = not main.Visible
                 if main.Visible then
-                    mscale.Scale = 0.92
-                    TS:Create(mscale, TweenInfo.new(0.26, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
+                    mscale.Scale = 0.94
+                    TS:Create(mscale, TweenInfo.new(0.24, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
                 else
                     closePicker()
                 end
@@ -1214,14 +1513,14 @@ end)
 ---------------------------------------------------------------------------
 -- LOOPS
 ---------------------------------------------------------------------------
-local conn = RS.RenderStepped:Connect(function()
-    pcall(updateESP)
+local conn = RS.RenderStepped:Connect(function(dt)
+    pcall(updateESP, dt)
     if State.enabled.fov then pcall(applyFov) end
 end)
 
 local stepped = RS.Stepped:Connect(function()
-    pcall(snapStep)
-    pcall(turnAssist)
+    if State.enabled.snap then pcall(snapStep) end
+    if State.enabled.noslow then pcall(turnAssist) end
 end)
 
 local objAcc = 0
@@ -1234,30 +1533,60 @@ local scanConn = RS.Heartbeat:Connect(function(dt)
     end
 end)
 
-local korAcc = 0
-local korConn = RS.Heartbeat:Connect(function(dt)
-    korAcc = korAcc + dt
-    if korAcc < 0.5 then return end
-    korAcc = 0
-    pcall(korTick)
+local slowAcc = 0
+local slowConn = RS.Heartbeat:Connect(function(dt)
+    slowAcc = slowAcc + dt
+    if slowAcc < 0.5 then return end
+    slowAcc = 0
+    if State.enabled.korblox then pcall(korTick) end
+end)
+
+local skyAcc = 0
+local skyConn = RS.Heartbeat:Connect(function(dt)
+    if SkyMode == "off" then return end
+    skyAcc = skyAcc + dt
+    if skyAcc < 1 then return end
+    skyAcc = 0
+    pcall(skySync)
+end)
+
+LP.CharacterAdded:Connect(function(char)
+    task.spawn(function()
+        char:WaitForChild("Humanoid", 6)
+        task.wait(0.5)
+        Turn.base = nil
+        if State.enabled.headless then pcall(applyHeadless, true) end
+        if State.enabled.korblox then pcall(applyKorblox, true) end
+        if State.enabled.snap then
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            if hum then hum.AutoRotate = false end
+        end
+    end)
 end)
 
 for _, f in ipairs(FEATURES) do refresh(f.id) end
-for _, id in ipairs({"fov", "noslow", "snap", "headless", "korblox", "labels", "menu"}) do refresh(id) end
+for _, id in ipairs({"fov", "cap", "noslow", "snap", "headless", "korblox", "boost", "shadows", "fx", "parts", "labels", "menu"}) do refresh(id) end
 
-mscale.Scale = 0.92
-TS:Create(mscale, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
+if State.enabled.boost then pcall(syncBoost) end
+if State.enabled.headless then pcall(applyHeadless, true) end
+if State.enabled.korblox then pcall(applyKorblox, true) end
+
+mscale.Scale = 0.94
+TS:Create(mscale, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
 
 ---------------------------------------------------------------------------
 -- UNLOAD
 ---------------------------------------------------------------------------
 getgenv().sleepvd_unload = function()
-    conn:Disconnect(); stepped:Disconnect(); scanConn:Disconnect(); korConn:Disconnect()
+    conn:Disconnect(); stepped:Disconnect(); scanConn:Disconnect(); slowConn:Disconnect(); skyConn:Disconnect()
     local hum = localHumanoid()
     if hum then hum.AutoRotate = true end
     local char = LP.Character
     if char then pcall(clearKorblox, char) end
     pcall(applyHeadless, false)
+    State.enabled.boost = false
+    pcall(syncBoost)
+    pcall(applySky, "off")
     for _, recs in pairs(Store) do
         for _, rec in pairs(recs) do dropRec(rec) end
     end
