@@ -29,18 +29,17 @@ local FEATURES = {
 
 local State = {
     enabled = {}, binds = {}, colors = {},
-    fov = 70, labels = true, dodgeDur = 0.42, dodgeRadius = 3,
+    fov = 70, labels = true,
 }
 for _, f in ipairs(FEATURES) do
     State.enabled[f.id] = false
     State.colors[f.id]  = f.def
 end
-for _, id in ipairs({"fov", "labels", "menu", "noslow", "dodge", "headless", "korblox"}) do
+for _, id in ipairs({"fov", "labels", "menu", "noslow", "snap", "headless", "korblox"}) do
     State.enabled[id] = false
 end
 State.enabled.labels = true
-State.binds.menu  = Enum.KeyCode.RightShift
-State.binds.dodge = Enum.KeyCode.Q
+State.binds.menu = Enum.KeyCode.RightShift
 
 ---------------------------------------------------------------------------
 -- CONFIG
@@ -48,7 +47,7 @@ State.binds.dodge = Enum.KeyCode.Q
 local PATH = "sleepvd.json"
 
 local function save()
-    local d = {enabled = {}, binds = {}, colors = {}, fov = State.fov, dDur = State.dodgeDur, dRad = State.dodgeRadius}
+    local d = {enabled = {}, binds = {}, colors = {}, fov = State.fov}
     for k, v in pairs(State.enabled) do d.enabled[k] = v end
     for k, v in pairs(State.binds)   do d.binds[k]   = v.Name end
     for k, v in pairs(State.colors)  do d.colors[k]  = {math.floor(v.R * 255), math.floor(v.G * 255), math.floor(v.B * 255)} end
@@ -67,9 +66,7 @@ local function load()
             State.colors[k] = Color3.fromRGB(v[1] or 255, v[2] or 255, v[3] or 255)
         end
     end
-    if type(d.fov) == "number"  then State.fov = math.clamp(d.fov, 40, 120) end
-    if type(d.dDur) == "number" then State.dodgeDur = math.clamp(d.dDur, 0.25, 0.9) end
-    if type(d.dRad) == "number" then State.dodgeRadius = math.clamp(d.dRad, 1, 7) end
+    if type(d.fov) == "number" then State.fov = math.clamp(d.fov, 40, 120) end
 end
 load()
 
@@ -91,25 +88,25 @@ local function isKiller(plr, char)
     return false
 end
 
-local function nearestKiller(maxDist)
+---------------------------------------------------------------------------
+-- ДОВОРОТ (мгновенный разворот персонажа по камере)
+---------------------------------------------------------------------------
+local function snapStep()
+    if not State.enabled.snap then return end
     local hum = localHumanoid()
     local root = hum and hum.RootPart
-    if not root then return nil end
-    local best, bestD
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= LP and plr.Character then
-            local hrp = plr.Character:FindFirstChild("HumanoidRootPart")
-            if hrp and isKiller(plr, plr.Character) then
-                local d = (hrp.Position - root.Position).Magnitude
-                if d <= maxDist and (not bestD or d < bestD) then best, bestD = hrp, d end
-            end
-        end
-    end
-    return best, bestD
+    if not root or hum.Health <= 0 then return end
+    if hum.AutoRotate then hum.AutoRotate = false end
+    local cam = WS.CurrentCamera
+    if not cam then return end
+    local look = cam.CFrame.LookVector
+    local flat = Vector3.new(look.X, 0, look.Z)
+    if flat.Magnitude < 0.05 then return end
+    root.CFrame = CFrame.lookAt(root.Position, root.Position + flat.Unit)
 end
 
 ---------------------------------------------------------------------------
--- TURN ASSIST (нет штрафа за поворот)
+-- БЕЗ ЗАМЕДЛЕНИЯ НА ПОВОРОТЕ
 ---------------------------------------------------------------------------
 local Turn = {base = nil}
 
@@ -122,6 +119,7 @@ local function turnAssist()
 
     if Turn.base == nil then Turn.base = hum.WalkSpeed end
     if hum.WalkSpeed > Turn.base + 0.4 then Turn.base = hum.WalkSpeed end
+    if Turn.base < 1 then Turn.base = 16 end
 
     if hum.MoveDirection.Magnitude < 0.1 then return end
 
@@ -130,97 +128,8 @@ local function turnAssist()
     local want = hum.MoveDirection.Unit * Turn.base
     local v = root.AssemblyLinearVelocity
     local horiz = Vector3.new(v.X, 0, v.Z)
-    if (horiz - want).Magnitude > 0.8 then
+    if (horiz - want).Magnitude > 0.6 then
         root.AssemblyLinearVelocity = Vector3.new(want.X, v.Y, want.Z)
-    end
-end
-
----------------------------------------------------------------------------
--- DODGE (360: дуга + проворот камеры)
----------------------------------------------------------------------------
-local Dodge = {active = false, t = 0, cd = 0, dir = 1, pivot = nil, start = 0, radius = 3, y = 0, camType = nil}
-
-local function dodgeDir(root, hum)
-    local mv = hum.MoveDirection
-    if mv.Magnitude > 0.1 then
-        if mv:Dot(root.CFrame.RightVector) >= 0 then return 1 end
-        return -1
-    end
-    local cam = WS.CurrentCamera
-    if cam then
-        if cam.CFrame.LookVector:Dot(root.CFrame.RightVector) >= 0 then return 1 end
-        return -1
-    end
-    return 1
-end
-
-local function startDodge()
-    if not State.enabled.dodge then return end
-    if Dodge.active or tick() < Dodge.cd then return end
-    local hum = localHumanoid()
-    local root = hum and hum.RootPart
-    if not root or hum.Health <= 0 then return end
-    local cam = WS.CurrentCamera
-    if not cam then return end
-
-    local killer, dist = nearestKiller(14)
-    local pivot, radius
-    if killer then
-        pivot = killer.Position
-        radius = math.clamp(dist, 1.2, State.dodgeRadius + 1)
-    else
-        pivot = root.Position + root.CFrame.LookVector * State.dodgeRadius
-        radius = State.dodgeRadius
-    end
-
-    Dodge.pivot = pivot
-    Dodge.radius = radius
-    Dodge.y = root.Position.Y
-    Dodge.start = math.atan2(root.Position.Z - pivot.Z, root.Position.X - pivot.X)
-    Dodge.dir = dodgeDir(root, hum)
-    Dodge.active = true
-    Dodge.t = 0
-    Dodge.cd = tick() + State.dodgeDur + 0.35
-    Dodge.camType = cam.CameraType
-
-    hum.AutoRotate = false
-    cam.CameraType = Enum.CameraType.Scriptable
-    root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
-end
-
-local function dodgeStep(dt)
-    if not Dodge.active then return end
-    local hum = localHumanoid()
-    local root = hum and hum.RootPart
-    local cam = WS.CurrentCamera
-    if not root or not cam or hum.Health <= 0 then
-        Dodge.active = false
-        if hum then hum.AutoRotate = true end
-        if cam and Dodge.camType then cam.CameraType = Dodge.camType end
-        return
-    end
-
-    Dodge.t = Dodge.t + dt
-    local k = math.clamp(Dodge.t / State.dodgeDur, 0, 1)
-    local e = k * k * (3 - 2 * k)
-
-    local ang = Dodge.start + Dodge.dir * math.pi * 2 * e
-    local p = Dodge.pivot
-    local pos = Vector3.new(p.X + math.cos(ang) * Dodge.radius, Dodge.y, p.Z + math.sin(ang) * Dodge.radius)
-
-    root.CFrame = CFrame.lookAt(pos, Vector3.new(p.X, pos.Y, p.Z))
-    root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
-
-    local back = root.CFrame.LookVector
-    cam.CFrame = CFrame.lookAt(pos - back * 14 + Vector3.new(0, 3.4, 0), pos + Vector3.new(0, 1.4, 0))
-
-    if k >= 1 then
-        Dodge.active = false
-        hum.AutoRotate = true
-        if Dodge.camType then cam.CameraType = Dodge.camType end
-        local fwd = root.CFrame.LookVector
-        local sp = math.max(hum.WalkSpeed, 16)
-        root.AssemblyLinearVelocity = Vector3.new(fwd.X * sp, 0, fwd.Z * sp)
     end
 end
 
@@ -250,7 +159,6 @@ local OrigT = "svd_origT"
 local KOR   = "svd_korblox"
 local LEG_MESH = "rbxassetid://101851696"
 local LEG_TEX  = "rbxassetid://101851254"
-local savedMesh = setmetatable({}, {__mode = "k"})
 
 local function setHidden(inst, on)
     if not inst then return end
@@ -295,9 +203,15 @@ local function applyHeadless(on)
 end
 
 local function rightLeg(char)
-    return char:FindFirstChild("RightUpperLeg") or char:FindFirstChild("Right Leg"),
-           char:FindFirstChild("RightLowerLeg") or char:FindFirstChild("Right Lower Leg"),
-           char:FindFirstChild("RightFoot") or char:FindFirstChild("Right Foot")
+    local up = char:FindFirstChild("RightUpperLeg") or char:FindFirstChild("Right Leg") or char:FindFirstChild("RightLeg")
+    local low = char:FindFirstChild("RightLowerLeg") or char:FindFirstChild("Right Lower Leg")
+    local foot = char:FindFirstChild("RightFoot") or char:FindFirstChild("Right Foot")
+    if not up then
+        for _, d in ipairs(char:GetChildren()) do
+            if d:IsA("BasePart") and d.Name:match("^Right.*Leg$") and not d.Name:find("Lower") then up = d break end
+        end
+    end
+    return up, low, foot
 end
 
 local function clearKorblox(char)
@@ -310,15 +224,6 @@ local function clearKorblox(char)
     setHidden(up, false)
     setHidden(low, false)
     setHidden(foot, false)
-    local saved = savedMesh[char]
-    if saved then
-        savedMesh[char] = nil
-        local m = Instance.new("CharacterMesh")
-        m.BodyPart = Enum.BodyPart.RightLeg
-        m.MeshId = saved.m
-        m.OverlayTextureId = saved.t
-        m.Parent = char
-    end
 end
 
 local function buildKorblox(char, up, low, foot)
@@ -344,6 +249,7 @@ local function buildKorblox(char, up, low, foot)
     sm.MeshType = Enum.MeshType.FileMesh
     sm.MeshId = LEG_MESH
     sm.TextureId = LEG_TEX
+    sm.Scale = Vector3.new(1, 1, 1)
     part.Size = Vector3.new(w, len, w)
     part.CFrame = CFrame.lookAt(mid, mid + up.CFrame.RightVector, upv)
     part.Anchored = false
@@ -371,38 +277,47 @@ local function applyKorblox(on)
     local char = LP.Character
     if not char then return end
     if not on then clearKorblox(char) return end
-    if char:FindFirstChild(KOR) or char:FindFirstChild("svd_korblox_cm") then return end
-    local hum = char:FindFirstChildOfClass("Humanoid")
-    local up, low, foot = rightLeg(char)
-    if not up then return end
+    if char:FindFirstChild(KOR) then return end
 
-    if hum and hum.RigType == Enum.HumanoidRigType.R6 then
-        for _, d in ipairs(char:GetChildren()) do
-            if d:IsA("CharacterMesh") and d.BodyPart == Enum.BodyPart.RightLeg and d.Name ~= "svd_korblox_cm" then
-                savedMesh[char] = {m = d.MeshId, t = d.OverlayTextureId}
-                pcall(function() d:Destroy() end)
-                break
-            end
+    task.spawn(function()
+        local up, low, foot
+        for _ = 1, 25 do
+            if LP.Character ~= char then return end
+            up, low, foot = rightLeg(char)
+            if up and up.Parent and up.Size.Y > 0.1 then break end
+            task.wait(0.1)
         end
-        local cm = Instance.new("CharacterMesh")
-        cm.Name = "svd_korblox_cm"
-        cm.BodyPart = Enum.BodyPart.RightLeg
-        cm.MeshId = LEG_MESH
-        cm.OverlayTextureId = LEG_TEX
-        cm.Parent = char
+        if not up or not up.Parent or LP.Character ~= char then return end
+        if char:FindFirstChild(KOR) then return end
+        pcall(buildKorblox, char, up, low, foot)
+    end)
+end
+
+local function korTick()
+    if not State.enabled.korblox then return end
+    local char = LP.Character
+    if not char then return end
+    if not char:FindFirstChild(KOR) then
+        pcall(applyKorblox, true)
         return
     end
-
-    buildKorblox(char, up, low, foot)
+    local up, low, foot = rightLeg(char)
+    if up and up.Transparency < 1 then setHidden(up, true) end
+    if low and low.Transparency < 1 then setHidden(low, true) end
+    if foot and foot.Transparency < 1 then setHidden(foot, true) end
 end
 
 LP.CharacterAdded:Connect(function(char)
     task.spawn(function()
         char:WaitForChild("Humanoid", 6)
-        task.wait(0.4)
+        task.wait(0.5)
         Turn.base = nil
         if State.enabled.headless then pcall(applyHeadless, true) end
         if State.enabled.korblox then pcall(applyKorblox, true) end
+        if State.enabled.snap then
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            if hum then hum.AutoRotate = false end
+        end
     end)
 end)
 
@@ -476,7 +391,7 @@ local function espActive()
 end
 
 ---------------------------------------------------------------------------
--- OBJECT SCAN (полная карта, сильные ссылки)
+-- OBJECT SCAN
 ---------------------------------------------------------------------------
 local function scanObjects()
     for _, f in ipairs(FEATURES) do
@@ -502,7 +417,6 @@ local function scanObjects()
                     end
                 end
             end
-            -- чистка мусора: объект не в мире и давно не сканировался
             local now = tick()
             for key in pairs(set) do
                 local rep = Rep[key]
@@ -802,18 +716,17 @@ local function refresh(id)
         b.TextColor3 = k and TXT or SUB
     end
     local v = Values[id]
-    if v then
-        if id == "fov" then v.Text = tostring(math.floor(State.fov))
-        elseif id == "dodgeDur" then v.Text = string.format("%.2f", State.dodgeDur)
-        elseif id == "dodgeRadius" then v.Text = tostring(math.floor(State.dodgeRadius)) end
-    end
+    if v and id == "fov" then v.Text = tostring(math.floor(State.fov)) end
 end
 
 local handlers = {
     fov      = function(v) if v then applyFov() end end,
     labels   = function() end,
     noslow   = function(v) if not v then Turn.base = nil end end,
-    dodge    = function(v) if v then startDodge() end end,
+    snap     = function(v)
+        local hum = localHumanoid()
+        if hum then hum.AutoRotate = not v end
+    end,
     headless = function(v) pcall(applyHeadless, v) end,
     korblox  = function(v) pcall(applyKorblox, v) end,
 }
@@ -1070,10 +983,7 @@ row(colEsp, "labels", "labels", false)
 local colPlayer = column(2)
 section(colPlayer, "player")
 row(colPlayer, "noslow", "no turn slow", false)
-row(colPlayer, "dodge", "360 dodge", false)
-sliderRow(colPlayer, "dodgeDur", "dodge time", 25, 90, function() return State.dodgeDur * 100 end, function(v) State.dodgeDur = v / 100 end,
-    function(v) return string.format("%.2f", v / 100) end)
-sliderRow(colPlayer, "dodgeRadius", "dodge radius", 1, 7, function() return State.dodgeRadius end, function(v) State.dodgeRadius = v end)
+row(colPlayer, "snap", "snap turn", false)
 sliderRow(colPlayer, "fov", "fov", 40, 120, function() return State.fov end, function(v)
     State.fov = v
     if State.enabled.fov then applyFov() end
@@ -1294,8 +1204,6 @@ UIS.InputBegan:Connect(function(i, gpe)
                 else
                     closePicker()
                 end
-            elseif id == "dodge" then
-                pcall(startDodge)
             else
                 setEnabled(id, not State.enabled[id])
             end
@@ -1311,8 +1219,8 @@ local conn = RS.RenderStepped:Connect(function()
     if State.enabled.fov then pcall(applyFov) end
 end)
 
-local stepped = RS.Stepped:Connect(function(_, dt)
-    pcall(dodgeStep, dt)
+local stepped = RS.Stepped:Connect(function()
+    pcall(snapStep)
     pcall(turnAssist)
 end)
 
@@ -1326,8 +1234,16 @@ local scanConn = RS.Heartbeat:Connect(function(dt)
     end
 end)
 
+local korAcc = 0
+local korConn = RS.Heartbeat:Connect(function(dt)
+    korAcc = korAcc + dt
+    if korAcc < 0.5 then return end
+    korAcc = 0
+    pcall(korTick)
+end)
+
 for _, f in ipairs(FEATURES) do refresh(f.id) end
-for _, id in ipairs({"fov", "dodgeDur", "dodgeRadius", "noslow", "dodge", "headless", "korblox", "labels", "menu"}) do refresh(id) end
+for _, id in ipairs({"fov", "noslow", "snap", "headless", "korblox", "labels", "menu"}) do refresh(id) end
 
 mscale.Scale = 0.92
 TS:Create(mscale, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
@@ -1336,11 +1252,9 @@ TS:Create(mscale, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection
 -- UNLOAD
 ---------------------------------------------------------------------------
 getgenv().sleepvd_unload = function()
-    conn:Disconnect(); stepped:Disconnect(); scanConn:Disconnect()
+    conn:Disconnect(); stepped:Disconnect(); scanConn:Disconnect(); korConn:Disconnect()
     local hum = localHumanoid()
     if hum then hum.AutoRotate = true end
-    local cam = WS.CurrentCamera
-    if cam and Dodge.camType then cam.CameraType = Dodge.camType end
     local char = LP.Character
     if char then pcall(clearKorblox, char) end
     pcall(applyHeadless, false)
