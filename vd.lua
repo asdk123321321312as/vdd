@@ -8,7 +8,6 @@ local WS      = game:GetService("Workspace")
 local HS      = game:GetService("HttpService")
 local CS      = game:GetService("CollectionService")
 local TS      = game:GetService("TweenService")
-local RSS     = game:GetService("ReplicatedStorage")
 
 local LP     = Players.LocalPlayer
 local Camera = WS.CurrentCamera
@@ -30,20 +29,18 @@ local FEATURES = {
 
 local State = {
     enabled = {}, binds = {}, colors = {},
-    speed = 21, fov = 70, speedMode = "stealth",
-    labels = true,
-    vacuumRadius = 45, vacuumMode = "teleport",
+    fov = 70, labels = true, dodgeDur = 0.42, dodgeRadius = 3,
 }
 for _, f in ipairs(FEATURES) do
     State.enabled[f.id] = false
     State.colors[f.id]  = f.def
 end
-for _, id in ipairs({"speed", "fov", "noslow", "snap", "labels", "menu", "vacuum", "vacuumMode", "vacuumRadius", "vacuumAuto"}) do
+for _, id in ipairs({"fov", "labels", "menu", "noslow", "dodge", "headless", "korblox"}) do
     State.enabled[id] = false
 end
 State.enabled.labels = true
-State.binds.menu   = Enum.KeyCode.RightShift
-State.binds.vacuum = Enum.KeyCode.X
+State.binds.menu  = Enum.KeyCode.RightShift
+State.binds.dodge = Enum.KeyCode.Q
 
 ---------------------------------------------------------------------------
 -- CONFIG
@@ -51,11 +48,7 @@ State.binds.vacuum = Enum.KeyCode.X
 local PATH = "sleepvd.json"
 
 local function save()
-    local d = {
-        enabled = {}, binds = {}, colors = {},
-        speed = State.speed, fov = State.fov, mode = State.speedMode,
-        vRad = State.vacuumRadius, vMode = State.vacuumMode,
-    }
+    local d = {enabled = {}, binds = {}, colors = {}, fov = State.fov, dDur = State.dodgeDur, dRad = State.dodgeRadius}
     for k, v in pairs(State.enabled) do d.enabled[k] = v end
     for k, v in pairs(State.binds)   do d.binds[k]   = v.Name end
     for k, v in pairs(State.colors)  do d.colors[k]  = {math.floor(v.R * 255), math.floor(v.G * 255), math.floor(v.B * 255)} end
@@ -74,11 +67,9 @@ local function load()
             State.colors[k] = Color3.fromRGB(v[1] or 255, v[2] or 255, v[3] or 255)
         end
     end
-    if type(d.speed) == "number" then State.speed = math.clamp(d.speed, 8, 200) end
-    if type(d.fov) == "number"   then State.fov = math.clamp(d.fov, 40, 120) end
-    if type(d.mode) == "string"  then State.speedMode = d.mode end
-    if type(d.vRad) == "number"  then State.vacuumRadius = math.clamp(d.vRad, 8, 120) end
-    if type(d.vMode) == "string" then State.vacuumMode = d.vMode end
+    if type(d.fov) == "number"  then State.fov = math.clamp(d.fov, 40, 120) end
+    if type(d.dDur) == "number" then State.dodgeDur = math.clamp(d.dDur, 0.25, 0.9) end
+    if type(d.dRad) == "number" then State.dodgeRadius = math.clamp(d.dRad, 1, 7) end
 end
 load()
 
@@ -118,85 +109,119 @@ local function nearestKiller(maxDist)
 end
 
 ---------------------------------------------------------------------------
--- SPEED (stealth)
+-- TURN ASSIST (нет штрафа за поворот)
 ---------------------------------------------------------------------------
-local SpeedBase = {}
-local speedCur
+local Turn = {base = nil}
 
-local function restoreSpeed()
-    for hum, base in pairs(SpeedBase) do
-        if hum and hum.Parent then hum.WalkSpeed = base end
-    end
-    speedCur = nil
-end
-
-local function speedStep(dt)
-    if not State.enabled.speed then return end
+local function turnAssist()
+    if not State.enabled.noslow then Turn.base = nil return end
     local hum = localHumanoid()
     if not hum or hum.Health <= 0 then return end
     local root = hum.RootPart
     if not root then return end
 
-    if SpeedBase[hum] == nil then SpeedBase[hum] = hum.WalkSpeed end
-    if speedCur == nil then speedCur = hum.WalkSpeed end
+    if Turn.base == nil then Turn.base = hum.WalkSpeed end
+    if hum.WalkSpeed > Turn.base + 0.4 then Turn.base = hum.WalkSpeed end
 
-    local target = State.speed
-    local moving = hum.MoveDirection.Magnitude > 0.1
+    if hum.MoveDirection.Magnitude < 0.1 then return end
 
-    -- снятие штрафа за поворот: мгновенный возврат скорости
-    if State.enabled.noslow and moving and hum.WalkSpeed < target - 0.3 then
-        hum.WalkSpeed = target
-        speedCur = target
-    end
+    if hum.WalkSpeed < Turn.base - 0.4 then hum.WalkSpeed = Turn.base end
 
-    if State.speedMode == "stealth" then
-        local jit = target + math.sin(tick() * 2.3) * 0.11
-        if hum.WalkSpeed < jit - 0.15 then
-            speedCur = jit
-            hum.WalkSpeed = jit
-        elseif math.abs(hum.WalkSpeed - speedCur) > 0.05 then
-            speedCur = speedCur + (jit - speedCur) * math.clamp(dt * 4, 0, 1)
-            hum.WalkSpeed = speedCur
-        end
-        return
-    end
-
-    speedCur = speedCur + (target - speedCur) * math.clamp(dt * 9, 0, 1)
-    if math.abs(hum.WalkSpeed - speedCur) > 0.05 then hum.WalkSpeed = speedCur end
-
-    if State.speedMode == "safe" or not moving then return end
-
+    local want = hum.MoveDirection.Unit * Turn.base
     local v = root.AssemblyLinearVelocity
-    local mv = hum.MoveDirection
-    if State.speedMode == "velocity" then
-        local want = mv.Unit * State.speed
-        local a = math.clamp(dt * 16, 0, 1)
-        root.AssemblyLinearVelocity = Vector3.new(
-            v.X + (want.X - v.X) * a,
-            v.Y,
-            v.Z + (want.Z - v.Z) * a
-        )
-    elseif State.speedMode == "cframe" then
-        root.CFrame = root.CFrame + mv.Unit * (State.speed * dt)
-        root.AssemblyLinearVelocity = Vector3.new(0, v.Y, 0)
+    local horiz = Vector3.new(v.X, 0, v.Z)
+    if (horiz - want).Magnitude > 0.8 then
+        root.AssemblyLinearVelocity = Vector3.new(want.X, v.Y, want.Z)
     end
 end
 
 ---------------------------------------------------------------------------
--- SNAP TURN
+-- DODGE (360: дуга + проворот камеры)
 ---------------------------------------------------------------------------
-local function snapStep()
-    if not State.enabled.snap then return end
+local Dodge = {active = false, t = 0, cd = 0, dir = 1, pivot = nil, start = 0, radius = 3, y = 0, camType = nil}
+
+local function dodgeDir(root, hum)
+    local mv = hum.MoveDirection
+    if mv.Magnitude > 0.1 then
+        if mv:Dot(root.CFrame.RightVector) >= 0 then return 1 end
+        return -1
+    end
+    local cam = WS.CurrentCamera
+    if cam then
+        if cam.CFrame.LookVector:Dot(root.CFrame.RightVector) >= 0 then return 1 end
+        return -1
+    end
+    return 1
+end
+
+local function startDodge()
+    if not State.enabled.dodge then return end
+    if Dodge.active or tick() < Dodge.cd then return end
     local hum = localHumanoid()
     local root = hum and hum.RootPart
     if not root or hum.Health <= 0 then return end
     local cam = WS.CurrentCamera
     if not cam then return end
-    local look = cam.CFrame.LookVector
-    local flat = Vector3.new(look.X, 0, look.Z)
-    if flat.Magnitude < 0.05 then return end
+
+    local killer, dist = nearestKiller(14)
+    local pivot, radius
+    if killer then
+        pivot = killer.Position
+        radius = math.clamp(dist, 1.2, State.dodgeRadius + 1)
+    else
+        pivot = root.Position + root.CFrame.LookVector * State.dodgeRadius
+        radius = State.dodgeRadius
+    end
+
+    Dodge.pivot = pivot
+    Dodge.radius = radius
+    Dodge.y = root.Position.Y
+    Dodge.start = math.atan2(root.Position.Z - pivot.Z, root.Position.X - pivot.X)
+    Dodge.dir = dodgeDir(root, hum)
+    Dodge.active = true
+    Dodge.t = 0
+    Dodge.cd = tick() + State.dodgeDur + 0.35
+    Dodge.camType = cam.CameraType
+
     hum.AutoRotate = false
-    root.CFrame = CFrame.lookAt(root.Position, root.Position + flat.Unit)
+    cam.CameraType = Enum.CameraType.Scriptable
+    root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+end
+
+local function dodgeStep(dt)
+    if not Dodge.active then return end
+    local hum = localHumanoid()
+    local root = hum and hum.RootPart
+    local cam = WS.CurrentCamera
+    if not root or not cam or hum.Health <= 0 then
+        Dodge.active = false
+        if hum then hum.AutoRotate = true end
+        if cam and Dodge.camType then cam.CameraType = Dodge.camType end
+        return
+    end
+
+    Dodge.t = Dodge.t + dt
+    local k = math.clamp(Dodge.t / State.dodgeDur, 0, 1)
+    local e = k * k * (3 - 2 * k)
+
+    local ang = Dodge.start + Dodge.dir * math.pi * 2 * e
+    local p = Dodge.pivot
+    local pos = Vector3.new(p.X + math.cos(ang) * Dodge.radius, Dodge.y, p.Z + math.sin(ang) * Dodge.radius)
+
+    root.CFrame = CFrame.lookAt(pos, Vector3.new(p.X, pos.Y, p.Z))
+    root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+
+    local back = root.CFrame.LookVector
+    cam.CFrame = CFrame.lookAt(pos - back * 14 + Vector3.new(0, 3.4, 0), pos + Vector3.new(0, 1.4, 0))
+
+    if k >= 1 then
+        Dodge.active = false
+        hum.AutoRotate = true
+        if Dodge.camType then cam.CameraType = Dodge.camType end
+        local fwd = root.CFrame.LookVector
+        local sp = math.max(hum.WalkSpeed, 16)
+        root.AssemblyLinearVelocity = Vector3.new(fwd.X * sp, 0, fwd.Z * sp)
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -219,11 +244,177 @@ Camera:GetPropertyChangedSignal("FieldOfView"):Connect(function()
 end)
 
 ---------------------------------------------------------------------------
+-- COSMETICS: HEADLESS / KORBLOX
+---------------------------------------------------------------------------
+local OrigT = "svd_origT"
+local KOR   = "svd_korblox"
+local LEG_MESH = "rbxassetid://101851696"
+local LEG_TEX  = "rbxassetid://101851254"
+local savedMesh = setmetatable({}, {__mode = "k"})
+
+local function setHidden(inst, on)
+    if not inst then return end
+    if not (inst:IsA("BasePart") or inst:IsA("Decal")) then return end
+    if on then
+        if inst:GetAttribute(OrigT) == nil then
+            pcall(function() inst:SetAttribute(OrigT, inst.Transparency) end)
+        end
+        pcall(function() inst.Transparency = 1 end)
+    else
+        local o = inst:GetAttribute(OrigT)
+        pcall(function() inst.Transparency = o or 0 end)
+        pcall(function() inst:SetAttribute(OrigT, nil) end)
+    end
+end
+
+local function headNodes(char)
+    local out = {}
+    local head = char:FindFirstChild("Head")
+    if not head then return out end
+    if head:IsA("BasePart") then out[#out + 1] = head end
+    for _, d in ipairs(head:GetDescendants()) do
+        if d:IsA("BasePart") or d:IsA("Decal") then out[#out + 1] = d end
+    end
+    for _, d in ipairs(char:GetChildren()) do
+        if d:IsA("Accessory") or d:IsA("Hat") then
+            local w = d:FindFirstChildWhichIsA("Weld", true)
+            if w and w.Part0 == head then
+                for _, x in ipairs(d:GetDescendants()) do
+                    if x:IsA("BasePart") or x:IsA("Decal") then out[#out + 1] = x end
+                end
+            end
+        end
+    end
+    return out
+end
+
+local function applyHeadless(on)
+    local char = LP.Character
+    if not char then return end
+    for _, d in ipairs(headNodes(char)) do setHidden(d, on) end
+end
+
+local function rightLeg(char)
+    return char:FindFirstChild("RightUpperLeg") or char:FindFirstChild("Right Leg"),
+           char:FindFirstChild("RightLowerLeg") or char:FindFirstChild("Right Lower Leg"),
+           char:FindFirstChild("RightFoot") or char:FindFirstChild("Right Foot")
+end
+
+local function clearKorblox(char)
+    if not char then return end
+    local p = char:FindFirstChild(KOR)
+    if p then pcall(function() p:Destroy() end) end
+    local cm = char:FindFirstChild("svd_korblox_cm")
+    if cm then pcall(function() cm:Destroy() end) end
+    local up, low, foot = rightLeg(char)
+    setHidden(up, false)
+    setHidden(low, false)
+    setHidden(foot, false)
+    local saved = savedMesh[char]
+    if saved then
+        savedMesh[char] = nil
+        local m = Instance.new("CharacterMesh")
+        m.BodyPart = Enum.BodyPart.RightLeg
+        m.MeshId = saved.m
+        m.OverlayTextureId = saved.t
+        m.Parent = char
+    end
+end
+
+local function buildKorblox(char, up, low, foot)
+    local top = up.CFrame * CFrame.new(0, up.Size.Y / 2, 0)
+    local bottom
+    if foot then
+        bottom = foot.CFrame * CFrame.new(0, -foot.Size.Y / 2, 0)
+    elseif low then
+        bottom = low.CFrame * CFrame.new(0, -low.Size.Y / 2, 0)
+    else
+        bottom = up.CFrame * CFrame.new(0, -up.Size.Y, 0)
+    end
+    local a, b = top.Position, bottom.Position
+    local delta = a - b
+    local len = math.clamp(delta.Magnitude, 0.5, 9)
+    local upv = delta.Magnitude > 1e-3 and delta.Unit or Vector3.new(0, 1, 0)
+    local mid = (a + b) / 2
+    local w = math.clamp(math.max(up.Size.X, up.Size.Z) * 1.05, 0.3, 1.2)
+
+    local part = Instance.new("Part")
+    part.Name = KOR
+    local sm = Instance.new("SpecialMesh", part)
+    sm.MeshType = Enum.MeshType.FileMesh
+    sm.MeshId = LEG_MESH
+    sm.TextureId = LEG_TEX
+    part.Size = Vector3.new(w, len, w)
+    part.CFrame = CFrame.lookAt(mid, mid + up.CFrame.RightVector, upv)
+    part.Anchored = false
+    part.CanCollide = false
+    part.CanQuery = false
+    part.CanTouch = false
+    part.CastShadow = true
+    part.Transparency = 0
+    pcall(function() part.Massless = true end)
+    part.TopSurface = Enum.SurfaceType.Smooth
+    part.BottomSurface = Enum.SurfaceType.Smooth
+    part.Parent = char
+
+    local weld = Instance.new("WeldConstraint")
+    weld.Part0 = part
+    weld.Part1 = up
+    weld.Parent = part
+
+    setHidden(up, true)
+    setHidden(low, true)
+    setHidden(foot, true)
+end
+
+local function applyKorblox(on)
+    local char = LP.Character
+    if not char then return end
+    if not on then clearKorblox(char) return end
+    if char:FindFirstChild(KOR) or char:FindFirstChild("svd_korblox_cm") then return end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    local up, low, foot = rightLeg(char)
+    if not up then return end
+
+    if hum and hum.RigType == Enum.HumanoidRigType.R6 then
+        for _, d in ipairs(char:GetChildren()) do
+            if d:IsA("CharacterMesh") and d.BodyPart == Enum.BodyPart.RightLeg and d.Name ~= "svd_korblox_cm" then
+                savedMesh[char] = {m = d.MeshId, t = d.OverlayTextureId}
+                pcall(function() d:Destroy() end)
+                break
+            end
+        end
+        local cm = Instance.new("CharacterMesh")
+        cm.Name = "svd_korblox_cm"
+        cm.BodyPart = Enum.BodyPart.RightLeg
+        cm.MeshId = LEG_MESH
+        cm.OverlayTextureId = LEG_TEX
+        cm.Parent = char
+        return
+    end
+
+    buildKorblox(char, up, low, foot)
+end
+
+LP.CharacterAdded:Connect(function(char)
+    task.spawn(function()
+        char:WaitForChild("Humanoid", 6)
+        task.wait(0.4)
+        Turn.base = nil
+        if State.enabled.headless then pcall(applyHeadless, true) end
+        if State.enabled.korblox then pcall(applyKorblox, true) end
+    end)
+end)
+
+---------------------------------------------------------------------------
 -- ESP
 ---------------------------------------------------------------------------
 local HL_MAX = 30
-local pool, Store = {}, {}
-for _, f in ipairs(FEATURES) do Store[f.id] = {} end
+local pool, Store, ObjStore, Rep, Scanned = {}, {}, {}, {}, setmetatable({}, {__mode = "k"})
+for _, f in ipairs(FEATURES) do
+    Store[f.id] = {}
+    if f.kind == "obj" then ObjStore[f.id] = {} end
+end
 
 local function getHL(i)
     local hl = pool[i]
@@ -285,14 +476,12 @@ local function espActive()
 end
 
 ---------------------------------------------------------------------------
--- OBJECT SCAN
+-- OBJECT SCAN (полная карта, сильные ссылки)
 ---------------------------------------------------------------------------
-local ObjCache = {}
-
 local function scanObjects()
     for _, f in ipairs(FEATURES) do
         if f.kind == "obj" and State.enabled[f.id] then
-            local map = {}
+            local set = ObjStore[f.id]
             for _, d in ipairs(WS:GetDescendants()) do
                 if d:IsA("BasePart") then
                     local hit, node = nil, d
@@ -305,13 +494,23 @@ local function scanObjects()
                         node = node.Parent
                     end
                     if hit then
-                        local key = (hit:IsA("Model") and hit) or d
-                        local cur = map[key]
-                        if not cur or d.Size.Magnitude > cur.Size.Magnitude then map[key] = d end
+                        local key = hit:IsA("Model") and hit or d
+                        local cur = Rep[key]
+                        if not cur or d.Size.Magnitude > cur.Size.Magnitude then Rep[key] = d end
+                        set[key] = true
+                        Scanned[d] = tick()
                     end
                 end
             end
-            ObjCache[f.id] = map
+            -- чистка мусора: объект не в мире и давно не сканировался
+            local now = tick()
+            for key in pairs(set) do
+                local rep = Rep[key]
+                if not key:IsDescendantOf(WS) and (not rep or now - (Scanned[rep] or 0) > 45) then
+                    set[key] = nil
+                    Rep[key] = nil
+                end
+            end
         end
     end
 end
@@ -323,6 +522,18 @@ local list = {}
 
 local function add(adornee, pos, dist, id, ent, text)
     list[#list + 1] = {a = adornee, p = pos, d = dist, id = id, e = ent, t = text}
+end
+
+local function entityGone(ent)
+    if ent:IsA("Player") then
+        return not (ent.Character and ent.Character.Parent)
+    end
+    local rep = Rep[ent]
+    if rep then
+        local ok, pos = pcall(function() return rep.Position end)
+        return not ok or not pos
+    end
+    return not ent.Parent
 end
 
 local function updateESP()
@@ -369,11 +580,13 @@ local function updateESP()
 
     for _, f in ipairs(FEATURES) do
         if f.kind == "obj" and State.enabled[f.id] then
-            local map = ObjCache[f.id]
-            if map then
-                for key, part in pairs(map) do
-                    if part.Parent then
-                        add(key, part.Position, (camPos - part.Position).Magnitude, f.id, key, f.tag)
+            local set = ObjStore[f.id]
+            for key in pairs(set) do
+                local rep = Rep[key] or (key:IsA("BasePart") and key)
+                if rep then
+                    local ok, pos = pcall(function() return rep.Position end)
+                    if ok and pos then
+                        add(key:IsDescendantOf(WS) and key or nil, pos, (camPos - pos).Magnitude, f.id, key, f.tag)
                     end
                 end
             end
@@ -395,8 +608,9 @@ local function updateESP()
     clearHL(used + 1)
 
     local labelsOn = State.enabled.labels
+    local cap = math.min(#list, 500)
 
-    for i = 1, #list do
+    for i = 1, cap do
         local it = list[i]
         local sp = Camera:WorldToViewportPoint(it.p)
         if sp.Z > 0 then
@@ -431,13 +645,7 @@ local function updateESP()
         local on = State.enabled[id]
         for ent, rec in pairs(recs) do
             if rec.seen ~= frame then
-                local gone
-                if ent:IsA("Player") then
-                    gone = not (ent.Character and ent.Character.Parent)
-                else
-                    gone = not ent.Parent
-                end
-                if gone or not on then
+                if entityGone(ent) or not on then
                     dropRec(rec)
                     recs[ent] = nil
                 else
@@ -458,135 +666,6 @@ local function applyColor(id)
 end
 
 ---------------------------------------------------------------------------
--- VACUUM 1.9.3
----------------------------------------------------------------------------
-local Vacuum = {cd = 0, used = {}}
-local PalletT, PalletL = 0, {}
-local RemoteT, RemoteL = 0, {}
-
-local function palletRemotes()
-    if tick() - RemoteT < 8 and #RemoteL > 0 then return RemoteL end
-    RemoteT = tick()
-    local t = {}
-    for _, d in ipairs(RSS:GetDescendants()) do
-        if d:IsA("RemoteEvent") or d:IsA("UnreliableRemoteEvent") then
-            local n = d.Name:lower()
-            if n:find("pallet") or n:find("drop") or n:find("stun") then t[#t + 1] = d end
-        end
-    end
-    RemoteL = t
-    return t
-end
-
-local function hasPalletAncestor(d)
-    local node = d
-    for _ = 1, 4 do
-        if not node or node == WS then return false end
-        if node.Name:lower():find("pallet", 1, true) then return true end
-        node = node.Parent
-    end
-    return false
-end
-
-local function pallets()
-    if tick() - PalletT < 4 then return PalletL end
-    PalletT = tick()
-    local t = {}
-    for _, d in ipairs(WS:GetDescendants()) do
-        if d:IsA("BasePart") and hasPalletAncestor(d) then t[#t + 1] = d end
-    end
-    PalletL = t
-    return t
-end
-
-local function nearestPallet(maxDist)
-    local hum = localHumanoid()
-    local root = hum and hum.RootPart
-    if not root then return nil end
-    local origin = root.Position
-    local best, bestModel, bestD, fb, fbModel, fbD
-    for _, part in ipairs(pallets()) do
-        if part.Parent then
-            local d = (part.Position - origin).Magnitude
-            if d <= maxDist then
-                local model = part:FindFirstAncestorOfClass("Model") or part
-                local prompt = model:FindFirstChildWhichIsA("ProximityPrompt", true)
-                if prompt and prompt.Enabled then
-                    if not bestD or d < bestD then best, bestModel, bestD = part, model, d end
-                else
-                    if not fbD or d < fbD then fb, fbModel, fbD = part, model, d end
-                end
-            end
-        end
-    end
-    if best then return best, bestModel, bestD end
-    return fb, fbModel, fbD
-end
-
-local function firePallet(model, part)
-    local targets = {model}
-    if part and part ~= model then targets[#targets + 1] = part end
-    for _, t in ipairs(targets) do
-        for _, d in ipairs(t:GetDescendants()) do
-            if d:IsA("ProximityPrompt") then
-                pcall(function() d:InputHoldBegin() end)
-                task.delay(math.max(d.HoldDuration or 0, 0.02) + 0.02, function()
-                    pcall(function() d:InputHoldEnd() end)
-                end)
-            end
-        end
-    end
-    for _, r in ipairs(palletRemotes()) do
-        pcall(function() r:FireServer(model) end)
-        if part and part ~= model then pcall(function() r:FireServer(part) end) end
-    end
-    if keypress then
-        pcall(function()
-            keypress(0x45)
-            task.wait(0.04)
-            keyrelease(0x45)
-        end)
-    end
-end
-
-local function isCarried()
-    local hum = localHumanoid()
-    if not hum then return false end
-    if hum.PlatformStand then return true end
-    local _, d = nearestKiller(9)
-    return d ~= nil
-end
-
-local function vacuumDrop()
-    if not State.enabled.vacuum then return end
-    local now = tick()
-    if now < Vacuum.cd then return end
-    local hum = localHumanoid()
-    local root = hum and hum.RootPart
-    if not root or hum.Health <= 0 then return end
-
-    local part, model = nearestPallet(State.vacuumRadius)
-    if not part or not model then return end
-    if Vacuum.used[model] and now - Vacuum.used[model] < 3 then return end
-    Vacuum.used[model] = now
-    Vacuum.cd = now + 0.5
-
-    if State.vacuumMode == "teleport" then
-        local back, vel = root.CFrame, root.AssemblyLinearVelocity
-        root.CFrame = CFrame.new(Vector3.new(part.Position.X, part.Position.Y - 1.2, part.Position.Z))
-        task.delay(0.05, function() firePallet(model, part) end)
-        task.delay(0.18, function()
-            if root and root.Parent then
-                root.CFrame = back
-                root.AssemblyLinearVelocity = vel
-            end
-        end)
-    else
-        firePallet(model, part)
-    end
-end
-
----------------------------------------------------------------------------
 -- UI
 ---------------------------------------------------------------------------
 local BG     = Color3.fromRGB(8, 12, 16)
@@ -596,7 +675,7 @@ local LINE   = Color3.fromRGB(32, 60, 74)
 local TXT    = Color3.fromRGB(214, 240, 248)
 local SUB    = Color3.fromRGB(104, 140, 156)
 local ACCENT = Color3.fromRGB(0, 220, 240)
-local COLW   = 200
+local COLW   = 196
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "sleepvd"
@@ -611,7 +690,7 @@ local function viewport()
 end
 
 local main = Instance.new("Frame")
-main.Size = UDim2.fromOffset(640, 0)
+main.Size = UDim2.fromOffset(660, 0)
 main.AutomaticSize = Enum.AutomaticSize.Y
 main.Position = UDim2.fromOffset(18, 60)
 main.BackgroundColor3 = BG
@@ -619,7 +698,7 @@ main.BorderSizePixel = 0
 main.Parent = gui
 
 local limit = Instance.new("UISizeConstraint")
-limit.MaxSize = Vector2.new(640, 700)
+limit.MaxSize = Vector2.new(660, 720)
 limit.Parent = main
 
 local mc = Instance.new("UICorner"); mc.CornerRadius = UDim.new(0, 14); mc.Parent = main
@@ -724,19 +803,19 @@ local function refresh(id)
     end
     local v = Values[id]
     if v then
-        if id == "speed" then v.Text = tostring(math.floor(State.speed))
-        elseif id == "fov" then v.Text = tostring(math.floor(State.fov))
-        elseif id == "vacuumRadius" then v.Text = tostring(math.floor(State.vacuumRadius))
-        elseif id == "vacuumMode" then v.Text = State.vacuumMode end
+        if id == "fov" then v.Text = tostring(math.floor(State.fov))
+        elseif id == "dodgeDur" then v.Text = string.format("%.2f", State.dodgeDur)
+        elseif id == "dodgeRadius" then v.Text = tostring(math.floor(State.dodgeRadius)) end
     end
 end
 
 local handlers = {
-    speed  = function(v) if not v then restoreSpeed() end end,
-    fov    = function(v) if v then applyFov() end end,
-    snap   = function(v) if not v then local h = localHumanoid(); if h then h.AutoRotate = true end end end,
-    labels = function() end,
-    vacuum = function(v) if v then Vacuum.cd = 0 end end,
+    fov      = function(v) if v then applyFov() end end,
+    labels   = function() end,
+    noslow   = function(v) if not v then Turn.base = nil end end,
+    dodge    = function(v) if v then startDodge() end end,
+    headless = function(v) pcall(applyHeadless, v) end,
+    korblox  = function(v) pcall(applyKorblox, v) end,
 }
 for _, id in ipairs({"Pallets", "Windows", "Generators", "Exits"}) do
     handlers[id] = function() scanObjects() end
@@ -801,7 +880,7 @@ local function section(col, label)
 end
 
 local function baseRow(col, id, label, height, variant)
-    local h = height or 28
+    local h = height or 30
     local r = Instance.new("Frame")
     r.Size = UDim2.new(1, 0, 0, h)
     r.BackgroundColor3 = ROW
@@ -813,13 +892,13 @@ local function baseRow(col, id, label, height, variant)
 
     local txt = Instance.new("TextLabel")
     if variant == "slider" then
-        txt.Size = UDim2.new(1, -116, 0, 16)
-        txt.Position = UDim2.fromOffset(10, 6)
+        txt.Size = UDim2.new(1, -112, 0, 16)
+        txt.Position = UDim2.fromOffset(10, 7)
     elseif variant == "swatch" then
-        txt.Size = UDim2.new(1, -138, 1, 0)
+        txt.Size = UDim2.new(1, -134, 1, 0)
         txt.Position = UDim2.fromOffset(30, 0)
     else
-        txt.Size = UDim2.new(1, -104, 1, 0)
+        txt.Size = UDim2.new(1, -100, 1, 0)
         txt.Position = UDim2.fromOffset(10, 0)
     end
     txt.BackgroundTransparency = 1
@@ -848,8 +927,8 @@ end
 
 local function bindButton(r, id, pos)
     local b = Instance.new("TextButton")
-    b.Size = UDim2.fromOffset(42, 17)
-    b.Position = pos or UDim2.new(1, -50, 0.5, -8.5)
+    b.Size = UDim2.fromOffset(40, 18)
+    b.Position = pos or UDim2.new(1, -84, 0.5, -9)
     b.BackgroundColor3 = CHIP
     b.BorderSizePixel = 0
     b.Font = Enum.Font.GothamBold
@@ -876,7 +955,7 @@ end
 local function toggleButton(r, id, pos)
     local tg = Instance.new("TextButton")
     tg.Size = UDim2.fromOffset(36, 20)
-    tg.Position = pos or UDim2.new(1, -92, 0.5, -10)
+    tg.Position = pos or UDim2.new(1, -42, 0.5, -10)
     tg.BackgroundColor3 = CHIP
     tg.BorderSizePixel = 0
     tg.Text = ""
@@ -898,13 +977,13 @@ local function toggleButton(r, id, pos)
 end
 
 local function row(col, id, label, swatch)
-    local r = baseRow(col, id, label, 28, swatch and "swatch" or nil)
+    local r = baseRow(col, id, label, 30, swatch and "swatch" or nil)
     toggleButton(r, id)
     bindButton(r, id)
     if swatch then
         local sw = Instance.new("TextButton")
         sw.Size = UDim2.fromOffset(14, 14)
-        sw.Position = UDim2.fromOffset(10, 7)
+        sw.Position = UDim2.fromOffset(10, 8)
         sw.BackgroundColor3 = State.colors[id]
         sw.BorderSizePixel = 0
         sw.Text = ""
@@ -921,13 +1000,13 @@ local function row(col, id, label, swatch)
 end
 
 local function sliderRow(col, id, label, min, max, get, set, fmt)
-    local r = baseRow(col, id, label, 48, "slider")
-    toggleButton(r, id)
-    bindButton(r, id, UDim2.new(1, -50, 0, 30))
+    local r = baseRow(col, id, label, 50, "slider")
+    toggleButton(r, id, UDim2.new(1, -84, 0, 7))
+    bindButton(r, id, UDim2.new(1, -44, 0, 32))
 
     local val = Instance.new("TextLabel")
-    val.Size = UDim2.fromOffset(46, 16)
-    val.Position = UDim2.new(1, -50, 0, 6)
+    val.Size = UDim2.fromOffset(38, 16)
+    val.Position = UDim2.new(1, -44, 0, 7)
     val.BackgroundTransparency = 1
     val.Font = Enum.Font.GothamBold
     val.TextSize = 10
@@ -939,8 +1018,8 @@ local function sliderRow(col, id, label, min, max, get, set, fmt)
 
     local track = Instance.new("Frame")
     track.Name = "noClick"
-    track.Size = UDim2.new(1, -64, 0, 6)
-    track.Position = UDim2.fromOffset(10, 34)
+    track.Size = UDim2.new(1, -62, 0, 6)
+    track.Position = UDim2.fromOffset(10, 36)
     track.BackgroundColor3 = CHIP
     track.BorderSizePixel = 0
     track.Parent = r
@@ -983,31 +1062,6 @@ local function sliderRow(col, id, label, min, max, get, set, fmt)
     end)
 end
 
-local function cycleRow(col, id, label, options, get, set)
-    local r = baseRow(col, id, label)
-    local btn = Instance.new("TextButton")
-    btn.Size = UDim2.fromOffset(70, 17)
-    btn.Position = UDim2.new(1, -78, 0.5, -8.5)
-    btn.BackgroundColor3 = CHIP
-    btn.BorderSizePixel = 0
-    btn.Font = Enum.Font.GothamBold
-    btn.TextSize = 9
-    btn.TextColor3 = TXT
-    btn.Text = get()
-    btn.AutoButtonColor = false
-    btn.Parent = r
-    local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(0, 6); bc.Parent = btn
-    Values[id] = btn
-    btn.MouseButton1Click:Connect(function()
-        local cur, idx = get(), 1
-        for i, o in ipairs(options) do if o == cur then idx = i end end
-        local nxt = options[(idx % #options) + 1]
-        set(nxt)
-        btn.Text = nxt
-        save()
-    end)
-end
-
 local colEsp = column(1)
 section(colEsp, "esp")
 for _, f in ipairs(FEATURES) do row(colEsp, f.id, f.label, true) end
@@ -1015,26 +1069,22 @@ row(colEsp, "labels", "labels", false)
 
 local colPlayer = column(2)
 section(colPlayer, "player")
-sliderRow(colPlayer, "speed", "speed", 8, 200, function() return State.speed end, function(v) State.speed = v end)
-cycleRow(colPlayer, "speedmode", "mode", {"stealth", "safe", "velocity", "cframe"},
-    function() return State.speedMode end,
-    function(v) State.speedMode = v end)
 row(colPlayer, "noslow", "no turn slow", false)
-row(colPlayer, "snap", "snap turn", false)
+row(colPlayer, "dodge", "360 dodge", false)
+sliderRow(colPlayer, "dodgeDur", "dodge time", 25, 90, function() return State.dodgeDur * 100 end, function(v) State.dodgeDur = v / 100 end,
+    function(v) return string.format("%.2f", v / 100) end)
+sliderRow(colPlayer, "dodgeRadius", "dodge radius", 1, 7, function() return State.dodgeRadius end, function(v) State.dodgeRadius = v end)
 sliderRow(colPlayer, "fov", "fov", 40, 120, function() return State.fov end, function(v)
     State.fov = v
     if State.enabled.fov then applyFov() end
 end)
 
-local colVac = column(3)
-section(colVac, "vacuum 1.9.3")
-row(colVac, "vacuum", "vacuum", false)
-cycleRow(colVac, "vacuumMode", "mode", {"teleport", "remote"},
-    function() return State.vacuumMode end,
-    function(v) State.vacuumMode = v end)
-sliderRow(colVac, "vacuumRadius", "radius", 8, 120, function() return State.vacuumRadius end, function(v) State.vacuumRadius = v end)
-row(colVac, "vacuumAuto", "auto on carry", false)
-row(colVac, "menu", "menu", false)
+local colLook = column(3)
+section(colLook, "look")
+row(colLook, "headless", "headless", false)
+row(colLook, "korblox", "korblox leg", false)
+section(colLook, "menu")
+row(colLook, "menu", "menu", false)
 
 ---------------------------------------------------------------------------
 -- COLOR PICKER
@@ -1244,8 +1294,8 @@ UIS.InputBegan:Connect(function(i, gpe)
                 else
                     closePicker()
                 end
-            elseif id == "vacuum" then
-                pcall(vacuumDrop)
+            elseif id == "dodge" then
+                pcall(startDodge)
             else
                 setEnabled(id, not State.enabled[id])
             end
@@ -1262,44 +1312,22 @@ local conn = RS.RenderStepped:Connect(function()
 end)
 
 local stepped = RS.Stepped:Connect(function(_, dt)
-    pcall(speedStep, dt)
-    pcall(snapStep)
-end)
-
-local autoAcc = 0
-local autoConn = RS.Heartbeat:Connect(function(dt)
-    if not State.enabled.vacuum or not State.enabled.vacuumAuto then return end
-    autoAcc = autoAcc + dt
-    if autoAcc < 0.1 then return end
-    autoAcc = 0
-    if tick() < Vacuum.cd then return end
-    if isCarried() then pcall(vacuumDrop) end
+    pcall(dodgeStep, dt)
+    pcall(turnAssist)
 end)
 
 local objAcc = 0
 local scanConn = RS.Heartbeat:Connect(function(dt)
     objAcc = objAcc + dt
-    if objAcc < 3 then return end
+    if objAcc < 1.5 then return end
     objAcc = 0
     if State.enabled.Pallets or State.enabled.Windows or State.enabled.Generators or State.enabled.Exits then
         pcall(scanObjects)
     end
 end)
 
-LP.CharacterAdded:Connect(function(char)
-    task.spawn(function()
-        local hum = char:WaitForChild("Humanoid", 6)
-        if not hum then return end
-        task.wait(0.25)
-        SpeedBase[hum] = hum.WalkSpeed
-        speedCur = nil
-        if State.enabled.speed then hum.WalkSpeed = State.speed end
-        if State.enabled.snap then hum.AutoRotate = false end
-    end)
-end)
-
 for _, f in ipairs(FEATURES) do refresh(f.id) end
-for _, id in ipairs({"speed", "fov", "speedmode", "noslow", "snap", "labels", "menu", "vacuum", "vacuumMode", "vacuumRadius", "vacuumAuto"}) do refresh(id) end
+for _, id in ipairs({"fov", "dodgeDur", "dodgeRadius", "noslow", "dodge", "headless", "korblox", "labels", "menu"}) do refresh(id) end
 
 mscale.Scale = 0.92
 TS:Create(mscale, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Scale = 1}):Play()
@@ -1308,10 +1336,14 @@ TS:Create(mscale, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection
 -- UNLOAD
 ---------------------------------------------------------------------------
 getgenv().sleepvd_unload = function()
-    conn:Disconnect(); stepped:Disconnect(); scanConn:Disconnect(); autoConn:Disconnect()
-    pcall(restoreSpeed)
+    conn:Disconnect(); stepped:Disconnect(); scanConn:Disconnect()
     local hum = localHumanoid()
     if hum then hum.AutoRotate = true end
+    local cam = WS.CurrentCamera
+    if cam and Dodge.camType then cam.CameraType = Dodge.camType end
+    local char = LP.Character
+    if char then pcall(clearKorblox, char) end
+    pcall(applyHeadless, false)
     for _, recs in pairs(Store) do
         for _, rec in pairs(recs) do dropRec(rec) end
     end
