@@ -31,7 +31,7 @@ for _, f in ipairs(FEATURES) do FBY[f.id] = f end
 
 local State = {
     enabled = {}, binds = {}, colors = {},
-    speed = 24, fov = 70, jumpPower = 50, cap = 240,
+    speed = 24, fov = 70, jumpPower = 50, speedMode = "safe",
 }
 for _, f in ipairs(FEATURES) do
     State.enabled[f.id] = false
@@ -48,7 +48,7 @@ State.binds.menu = Enum.KeyCode.RightShift
 local PATH = "sleepvd.json"
 
 local function save()
-    local d = {enabled = {}, binds = {}, colors = {}, speed = State.speed, fov = State.fov, jump = State.jumpPower}
+    local d = {enabled = {}, binds = {}, colors = {}, speed = State.speed, fov = State.fov, jump = State.jumpPower, mode = State.speedMode}
     for k, v in pairs(State.enabled) do d.enabled[k] = v end
     for k, v in pairs(State.binds)   do d.binds[k]   = v.Name end
     for k, v in pairs(State.colors)  do d.colors[k]  = {math.floor(v.R * 255), math.floor(v.G * 255), math.floor(v.B * 255)} end
@@ -70,6 +70,7 @@ local function load()
     if type(d.speed) == "number" then State.speed = math.clamp(d.speed, 8, 200) end
     if type(d.fov) == "number"   then State.fov   = math.clamp(d.fov, 40, 120) end
     if type(d.jump) == "number"  then State.jumpPower = math.clamp(d.jump, 0, 200) end
+    if type(d.mode) == "string"  then State.speedMode = d.mode end
 end
 load()
 
@@ -88,10 +89,57 @@ local function localChar()
 end
 
 ---------------------------------------------------------------------------
+-- GAME SCAN
+---------------------------------------------------------------------------
+local function scanGame()
+    print("[sleepvd] сканирую игру")
+
+    local hits = {}
+    local function probe(container, tag)
+        if not container then return end
+        for _, d in ipairs(container:GetChildren()) do
+            local n = d.Name:lower()
+            if n:find("move") or n:find("speed") or n:find("sprint") or n:find("control")
+                or n:find("char") or n:find("anti") or n:find("state") or n:find("stamina") then
+                hits[#hits + 1] = tag .. ":" .. d.Name .. " (" .. d.ClassName .. ")"
+            end
+        end
+    end
+
+    probe(LP:FindFirstChild("PlayerScripts"), "ps")
+    probe(LP:FindFirstChild("PlayerGui"), "gui")
+    probe(LP, "plr")
+
+    local char = localChar()
+    if char then
+        probe(char, "char")
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if hum then
+            print("[sleepvd] walkspeed базы:", hum.WalkSpeed, "| jumppower:", hum.JumpPower, "| rig:", hum.RigType.Name)
+            for _, s in ipairs(Enum.HumanoidStateType:GetEnumItems()) do
+                if hum:GetStateEnabled(s) and s ~= Enum.HumanoidStateType.Running then end
+            end
+        end
+    end
+
+    for _, n in ipairs(WS:GetChildren()) do
+        local l = n.Name:lower()
+        if l:find("remot") or l:find("server") or l:find("anti") or l:find("movement") then
+            hits[#hits + 1] = "ws:" .. n.Name .. " (" .. n.ClassName .. ")"
+        end
+    end
+
+    if #hits == 0 then
+        print("[sleepvd] контроллер движения не найден — режим safe")
+    else
+        for i = 1, math.min(#hits, 25) do print("[sleepvd] " .. hits[i]) end
+    end
+    print("[sleepvd] скан закончен")
+end
+
+---------------------------------------------------------------------------
 -- HEADLESS
 ---------------------------------------------------------------------------
-local HEAD = {}
-
 local function headParts(char)
     local h = char and char:FindFirstChild("Head")
     if not h then return {} end
@@ -130,11 +178,11 @@ local function applyHeadless(on)
             if acc:IsA("Accessory") or acc:IsA("Hat") then
                 local w = acc:FindFirstChildWhichIsA("Weld", true)
                 local hp = w and (w.Part0 or w.Part1)
-                local isHead = false
-                for _, p in ipairs(parts) do if hp == p then isHead = true end end
-                if isHead then
-                    for _, d in ipairs(acc:GetDescendants()) do
-                        if d:IsA("BasePart") or d:IsA("Decal") then hideInst(d, false) end
+                for _, p in ipairs(parts) do
+                    if hp == p then
+                        for _, d in ipairs(acc:GetDescendants()) do
+                            if d:IsA("BasePart") or d:IsA("Decal") then hideInst(d, false) end
+                        end
                     end
                 end
             end
@@ -169,8 +217,7 @@ end
 
 local function clearKorblox(char)
     if not char then return end
-    local cm = char:FindFirstChild("svd_korblox_mesh")
-    if cm then cm:Destroy() end
+    local up = rightLeg(char)
     local f = KOR_FOLDER
     if f then
         for _, p in ipairs(f:GetChildren()) do
@@ -178,8 +225,8 @@ local function clearKorblox(char)
             if w and w.Part1 and w.Part1:IsDescendantOf(char) then p:Destroy() end
         end
     end
-    local up, lo, ft = rightLeg(char)
-    for _, p in ipairs({up, lo, ft}) do
+    local a, b, c = rightLeg(char)
+    for _, p in ipairs({a, b, c}) do
         if p then
             local o = p:GetAttribute("svd_kor")
             if o ~= nil then
@@ -188,6 +235,17 @@ local function clearKorblox(char)
             end
         end
     end
+end
+
+local function korbloxBusy(char)
+    if not KOR_FOLDER or not KOR_FOLDER.Parent then return false end
+    local up = char:FindFirstChild("RightUpperLeg") or char:FindFirstChild("Right Leg")
+    if not up then return false end
+    for _, p in ipairs(KOR_FOLDER:GetChildren()) do
+        local w = p:FindFirstChildWhichIsA("WeldConstraint")
+        if w and w.Part1 == up then return true end
+    end
+    return false
 end
 
 local function buildKorblox(char)
@@ -244,10 +302,7 @@ local function applyKorblox(on)
         clearKorblox(char)
         return
     end
-    for _, p in ipairs(korFolder():GetChildren()) do
-        local w = p:FindFirstChildWhichIsA("WeldConstraint")
-        if w and w.Part1 == char:FindFirstChild("RightUpperLeg") then return end
-    end
+    if korbloxBusy(char) then return end
     buildKorblox(char)
 end
 
@@ -256,16 +311,42 @@ end
 ---------------------------------------------------------------------------
 local SpeedBase = {}
 
-local function applySpeed()
-    local hum = localHumanoid()
-    if not hum then return end
-    if SpeedBase[hum] == nil then SpeedBase[hum] = hum.WalkSpeed end
-    hum.WalkSpeed = State.speed
-end
-
 local function restoreSpeed()
     for hum, base in pairs(SpeedBase) do
         if hum and hum.Parent then hum.WalkSpeed = base end
+    end
+end
+
+-- safe: только WalkSpeed (сервер не ругается)
+-- velocity: WalkSpeed + мягкая подкачка горизонтальной скорости
+-- cframe: WalkSpeed + сдвиг корня (ломается на серверной валидации)
+local function speedStep(dt)
+    if not State.enabled.speed then return end
+    local hum = localHumanoid()
+    if not hum or hum.Health <= 0 then return end
+    local root = hum.RootPart
+    if not root then return end
+
+    if SpeedBase[hum] == nil then SpeedBase[hum] = hum.WalkSpeed end
+    if math.abs(hum.WalkSpeed - State.speed) > 0.05 then hum.WalkSpeed = State.speed end
+
+    if State.speedMode == "safe" then return end
+
+    local mv = hum.MoveDirection
+    if mv.Magnitude < 0.1 then return end
+    local dir = mv.Unit
+    local v = root.AssemblyLinearVelocity
+
+    if State.speedMode == "velocity" then
+        local want = dir * State.speed
+        local horiz = Vector3.new(v.X, 0, v.Z)
+        local a = math.clamp(dt * 14, 0, 1)
+        local nx = horiz.X + (want.X - horiz.X) * a
+        local nz = horiz.Z + (want.Z - horiz.Z) * a
+        root.AssemblyLinearVelocity = Vector3.new(nx, v.Y, nz)
+    elseif State.speedMode == "cframe" then
+        root.CFrame = root.CFrame + dir * (State.speed * dt)
+        root.AssemblyLinearVelocity = Vector3.new(0, v.Y, 0)
     end
 end
 
@@ -283,16 +364,11 @@ local function applyFov()
     end
 end
 
-local function bindCam(cam)
-    if not cam then return end
-    cam:GetPropertyChangedSignal("FieldOfView"):Connect(function()
-        if fovWriting or not State.enabled.fov then return end
-        applyFov()
-    end)
-end
-bindCam(Camera)
+Camera:GetPropertyChangedSignal("FieldOfView"):Connect(function()
+    if fovWriting or not State.enabled.fov then return end
+    applyFov()
+end)
 WS:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
-    bindCam(Camera)
     if State.enabled.fov then applyFov() end
 end)
 
@@ -635,7 +711,7 @@ gui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
 local main = Instance.new("Frame")
 main.Size = UDim2.fromOffset(404, 0)
 main.AutomaticSize = Enum.AutomaticSize.Y
-main.Position = UDim2.new(0.5, -202, 0.3, 0)
+main.Position = UDim2.new(0.5, -202, 0.28, 0)
 main.BackgroundColor3 = Color3.fromRGB(22, 22, 22)
 main.BorderSizePixel = 0
 main.Parent = gui
@@ -712,8 +788,9 @@ sectPad.PaddingTop = UDim.new(0, 6)
 sectPad.PaddingBottom = UDim.new(0, 2)
 sectPad.Parent = sect
 
-local Swatches, Binds, Toggles, Labels, Dots, Values, SliderSet = {}, {}, {}, {}, {}, {}, {}
-local listening, dragging
+local Swatches, Binds, Toggles, Labels, Dots, Values = {}, {}, {}, {}, {}, {}
+local TrackApply = {}
+local listening, dragTrack
 
 local function refresh(id)
     local sw, b, tg, lb, dt = Swatches[id], Binds[id], Toggles[id], Labels[id], Dots[id]
@@ -729,7 +806,8 @@ local function refresh(id)
     end
     if Values[id] then
         if id == "speed" then Values[id].Text = tostring(math.floor(State.speed))
-        elseif id == "fov" then Values[id].Text = tostring(math.floor(State.fov)) end
+        elseif id == "fov" then Values[id].Text = tostring(math.floor(State.fov))
+        elseif id == "speedmode" then Values[id].Text = State.speedMode end
     end
 end
 
@@ -746,7 +824,7 @@ end
 handlers.headless = function(v) applyHeadless(v) end
 handlers.korblox  = function(v) applyKorblox(v) end
 handlers.noclip   = function(v) if not v then restoreNoclip() end end
-handlers.speed    = function(v) if v then applySpeed() else restoreSpeed() end end
+handlers.speed    = function(v) if not v then restoreSpeed() end end
 handlers.fov      = function(v) if v then applyFov() end end
 handlers.jump     = function(v) if v then doJump() end end
 handlers.Pallets    = function(v) if v then scanObjects() end end
@@ -872,7 +950,7 @@ local function sliderRow(id, label, min, max, get, set, fmt)
     val.TextSize = 11
     val.TextXAlignment = Enum.TextXAlignment.Right
     val.TextColor3 = Color3.fromRGB(200, 200, 200)
-    val.Text = tostring(math.floor(get()))
+    val.Text = fmt and fmt(get()) or tostring(math.floor(get()))
     val.Parent = r
     Values[id] = val
 
@@ -908,17 +986,44 @@ local function sliderRow(id, label, min, max, get, set, fmt)
         pcall(set, v)
         save()
     end
-    SliderSet[id] = setv
+
+    TrackApply[track] = function(rel)
+        setv(min + rel * (max - min))
+    end
 
     track.InputBegan:Connect(function(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1 then
-            dragging = track
-            setv(min + (i.Position.X - track.AbsolutePosition.X) / track.AbsoluteSize.X * (max - min))
+            dragTrack = track
+            TrackApply[track]((i.Position.X - track.AbsolutePosition.X) / track.AbsoluteSize.X)
         end
     end)
-    track.SliderRef = nil
-    SliderSet[id .. "_track"] = track
-    return setv
+end
+
+local function cycleRow(id, label, options, get, set)
+    local r = baseRow(id, label, 23, sect)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.fromOffset(96, 15)
+    btn.Position = UDim2.new(1, -104, 0.5, -7)
+    btn.BackgroundColor3 = Color3.fromRGB(42, 42, 42)
+    btn.BorderSizePixel = 0
+    btn.Font = Enum.Font.Gotham
+    btn.TextSize = 10
+    btn.TextColor3 = Color3.fromRGB(200, 200, 200)
+    btn.Text = get()
+    btn.AutoButtonColor = false
+    btn.Parent = r
+    local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(0, 3); bc.Parent = btn
+    Values[id] = btn
+
+    btn.MouseButton1Click:Connect(function()
+        local cur = get()
+        local idx = 1
+        for i, o in ipairs(options) do if o == cur then idx = i end end
+        local nxt = options[(idx % #options) + 1]
+        set(nxt)
+        btn.Text = nxt
+        save()
+    end)
 end
 
 for _, f in ipairs(FEATURES) do row(f.id, f.label, true) end
@@ -930,8 +1035,10 @@ row("menu", "menu", false)
 
 sliderRow("speed", "speed", 8, 200, function() return State.speed end, function(v)
     State.speed = v
-    if State.enabled.speed then applySpeed() end
 end)
+cycleRow("speedmode", "speed mode", {"safe", "velocity", "cframe"},
+    function() return State.speedMode end,
+    function(v) State.speedMode = v end)
 sliderRow("fov", "fov", 40, 120, function() return State.fov end, function(v)
     State.fov = v
     if State.enabled.fov then applyFov() end
@@ -1067,12 +1174,12 @@ function openPicker(id, pos)
             num.Text = tostring(v)
             push()
         end
-        SliderSet["pick_" .. i] = setc
+
+        TrackApply[track] = function(rel) setc(rel * 255) end
+
         track.InputBegan:Connect(function(inp)
             if inp.UserInputType == Enum.UserInputType.MouseButton1 then
-                dragging = track
-                SliderSet._mode = "pick"
-                SliderSet._idx = i
+                dragTrack = track
                 setc((inp.Position.X - track.AbsolutePosition.X) / track.AbsoluteSize.X * 255)
             end
         end)
@@ -1080,29 +1187,17 @@ function openPicker(id, pos)
 end
 
 UIS.InputChanged:Connect(function(i)
-    if not dragging or i.UserInputType ~= Enum.UserInputType.MouseMovement then return end
-    local rel = (i.Position.X - dragging.AbsolutePosition.X) / dragging.AbsoluteSize.X
-    if SliderSet._mode == "pick" then
-        local f = SliderSet["pick_" .. SliderSet._idx]
-        if f then f(rel * 255) end
-    elseif dragging.Name == "svd_fov" then
-        local f = SliderSet.fov
-        if f then f(40 + rel * 80) end
-    elseif dragging.Name == "svd_speed" then
-        local f = SliderSet.speed
-        if f then f(8 + rel * 192) end
-    end
+    if not dragTrack or i.UserInputType ~= Enum.UserInputType.MouseMovement then return end
+    local f = TrackApply[dragTrack]
+    if f then f((i.Position.X - dragTrack.AbsolutePosition.X) / dragTrack.AbsoluteSize.X) end
 end)
 
 UIS.InputEnded:Connect(function(i)
-    if i.UserInputType == Enum.UserInputType.MouseButton1 then
-        dragging = nil
-        SliderSet._mode = nil
-    end
+    if i.UserInputType == Enum.UserInputType.MouseButton1 then dragTrack = nil end
 end)
 
 ---------------------------------------------------------------------------
--- DRAG
+-- DRAG WINDOW
 ---------------------------------------------------------------------------
 local dragStart, startPos
 top.InputBegan:Connect(function(i)
@@ -1152,18 +1247,15 @@ end)
 ---------------------------------------------------------------------------
 -- LOOPS
 ---------------------------------------------------------------------------
-local conn = RS.RenderStepped:Connect(function(dt)
+local conn = RS.RenderStepped:Connect(function()
     pcall(updateESP)
     pcall(noclipTick)
-
-    if State.enabled.speed then
-        local hum = localHumanoid()
-        if hum then
-            if SpeedBase[hum] == nil then SpeedBase[hum] = hum.WalkSpeed end
-            if math.abs(hum.WalkSpeed - State.speed) > 0.01 then hum.WalkSpeed = State.speed end
-        end
-    end
     if State.enabled.fov then pcall(applyFov) end
+end)
+
+-- скорость отдельно, после физики: перебиваем контроллер игры без резинки
+local hb = RS.Heartbeat:Connect(function(dt)
+    pcall(speedStep, dt)
 end)
 
 task.spawn(function()
@@ -1194,13 +1286,16 @@ LP.CharacterAdded:Connect(function(char)
 end)
 
 for _, f in ipairs(FEATURES) do refresh(f.id) end
-for _, id in ipairs({"headless", "korblox", "speed", "fov", "jump", "noclip", "menu"}) do refresh(id) end
+for _, id in ipairs({"headless", "korblox", "speed", "speedmode", "fov", "jump", "noclip", "menu"}) do refresh(id) end
+
+task.spawn(scanGame)
 
 ---------------------------------------------------------------------------
 -- UNLOAD
 ---------------------------------------------------------------------------
 getgenv().sleepvd_unload = function()
     conn:Disconnect()
+    hb:Disconnect()
     pcall(restoreSpeed)
     pcall(restoreNoclip)
     for id, recs in pairs(Store) do
