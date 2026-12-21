@@ -1,12 +1,12 @@
 --[[ sleepvd ]]
 if getgenv and getgenv().sleepvd_unload then pcall(getgenv().sleepvd_unload) end
 
-local Players  = game:GetService("Players")
-local RS       = game:GetService("RunService")
-local UIS      = game:GetService("UserInputService")
-local WS       = game:GetService("Workspace")
-local HS       = game:GetService("HttpService")
-local CS       = game:GetService("CollectionService")
+local Players = game:GetService("Players")
+local RS      = game:GetService("RunService")
+local UIS     = game:GetService("UserInputService")
+local WS      = game:GetService("Workspace")
+local HS      = game:GetService("HttpService")
+local CS      = game:GetService("CollectionService")
 
 local LP     = Players.LocalPlayer
 local Camera = WS.CurrentCamera
@@ -19,15 +19,12 @@ local Drawing = rawget(getfenv(0), "Drawing") or Drawing
 ---------------------------------------------------------------------------
 local FEATURES = {
     {id = "Players",    label = "esp players",    kind = "player", def = Color3.fromRGB(0, 255, 140)},
-    {id = "Killers",    label = "esp killers",    kind = "player", def = Color3.fromRGB(255, 70, 70)},
-    {id = "Pallets",    label = "esp pallets",    kind = "obj", pats = {"pallet"},             def = Color3.fromRGB(255, 190, 60)},
-    {id = "Windows",    label = "esp windows",    kind = "obj", pats = {"window", "vault"},    def = Color3.fromRGB(90, 200, 255)},
-    {id = "Generators", label = "esp generators", kind = "obj", pats = {"generator", "gen"},   def = Color3.fromRGB(120, 140, 255)},
-    {id = "Exits",      label = "esp exits",      kind = "obj", pats = {"exit", "gate"},       def = Color3.fromRGB(200, 120, 255)},
+    {id = "Killers",    label = "esp killers",    kind = "killer", def = Color3.fromRGB(255, 70, 70)},
+    {id = "Pallets",    label = "esp pallets",    kind = "obj", pats = {"pallet"},           def = Color3.fromRGB(255, 190, 60)},
+    {id = "Windows",    label = "esp windows",    kind = "obj", pats = {"window", "vault"},  def = Color3.fromRGB(90, 200, 255)},
+    {id = "Generators", label = "esp generators", kind = "obj", pats = {"generator", "gen"}, def = Color3.fromRGB(120, 140, 255)},
+    {id = "Exits",      label = "esp exits",      kind = "obj", pats = {"exit", "gate"},     def = Color3.fromRGB(200, 120, 255)},
 }
-
-local FBY = {}
-for _, f in ipairs(FEATURES) do FBY[f.id] = f end
 
 local State = {
     enabled = {}, binds = {}, colors = {},
@@ -88,69 +85,6 @@ local function localChar()
     return LP.Character
 end
 
----------------------------------------------------------------------------
--- GAME SCAN
----------------------------------------------------------------------------
-local function scanGame()
-    print("[sleepvd] сканирую игру")
-
-    local hits = {}
-    local function probe(container, tag)
-        if not container then return end
-        for _, d in ipairs(container:GetChildren()) do
-            local n = d.Name:lower()
-            if n:find("move") or n:find("speed") or n:find("sprint") or n:find("control")
-                or n:find("char") or n:find("anti") or n:find("state") or n:find("stamina") then
-                hits[#hits + 1] = tag .. ":" .. d.Name .. " (" .. d.ClassName .. ")"
-            end
-        end
-    end
-
-    probe(LP:FindFirstChild("PlayerScripts"), "ps")
-    probe(LP:FindFirstChild("PlayerGui"), "gui")
-    probe(LP, "plr")
-
-    local char = localChar()
-    if char then
-        probe(char, "char")
-        local hum = char:FindFirstChildOfClass("Humanoid")
-        if hum then
-            print("[sleepvd] walkspeed базы:", hum.WalkSpeed, "| jumppower:", hum.JumpPower, "| rig:", hum.RigType.Name)
-            for _, s in ipairs(Enum.HumanoidStateType:GetEnumItems()) do
-                if hum:GetStateEnabled(s) and s ~= Enum.HumanoidStateType.Running then end
-            end
-        end
-    end
-
-    for _, n in ipairs(WS:GetChildren()) do
-        local l = n.Name:lower()
-        if l:find("remot") or l:find("server") or l:find("anti") or l:find("movement") then
-            hits[#hits + 1] = "ws:" .. n.Name .. " (" .. n.ClassName .. ")"
-        end
-    end
-
-    if #hits == 0 then
-        print("[sleepvd] контроллер движения не найден — режим safe")
-    else
-        for i = 1, math.min(#hits, 25) do print("[sleepvd] " .. hits[i]) end
-    end
-    print("[sleepvd] скан закончен")
-end
-
----------------------------------------------------------------------------
--- HEADLESS
----------------------------------------------------------------------------
-local function headParts(char)
-    local h = char and char:FindFirstChild("Head")
-    if not h then return {} end
-    if h:IsA("BasePart") then return {h} end
-    local out = {}
-    for _, d in ipairs(h:GetDescendants()) do
-        if d:IsA("BasePart") then out[#out + 1] = d end
-    end
-    return out
-end
-
 local function hideInst(d, on)
     if not d then return end
     if on then
@@ -163,29 +97,33 @@ local function hideInst(d, on)
     end
 end
 
+---------------------------------------------------------------------------
+-- HEADLESS (снимает всё с головы и плеч, голова остаётся)
+---------------------------------------------------------------------------
+local SHOULDER = {Head = true, Neck = true, Torso = true, UpperTorso = true}
+
+local function isShoulder(name)
+    return SHOULDER[name] == true or name:find("UpperArm") ~= nil
+end
+
+local function accOnShoulders(acc)
+    local w = acc:FindFirstChildWhichIsA("Weld", true)
+    local other = w and (w.Part0 or w.Part1)
+    if other and isShoulder(other.Name) then return true end
+    if acc:GetAttribute("svd_acc") then return true end
+    return false
+end
+
 local function applyHeadless(on)
     local char = localChar()
     if not char then return end
-    local parts = headParts(char)
-    for _, p in ipairs(parts) do
-        hideInst(p, on)
-        for _, d in ipairs(p:GetDescendants()) do
-            if d:IsA("Decal") then hideInst(d, on) end
-        end
-    end
-    if not on then
-        for _, acc in ipairs(char:GetChildren()) do
-            if acc:IsA("Accessory") or acc:IsA("Hat") then
-                local w = acc:FindFirstChildWhichIsA("Weld", true)
-                local hp = w and (w.Part0 or w.Part1)
-                for _, p in ipairs(parts) do
-                    if hp == p then
-                        for _, d in ipairs(acc:GetDescendants()) do
-                            if d:IsA("BasePart") or d:IsA("Decal") then hideInst(d, false) end
-                        end
-                    end
-                end
+    for _, acc in ipairs(char:GetChildren()) do
+        if (acc:IsA("Accessory") or acc:IsA("Hat")) and accOnShoulders(acc) then
+            if on then acc:SetAttribute("svd_acc", true) end
+            for _, d in ipairs(acc:GetDescendants()) do
+                if d:IsA("BasePart") or d:IsA("Decal") then hideInst(d, on) end
             end
+            if not on then acc:SetAttribute("svd_acc", nil) end
         end
     end
 end
@@ -209,24 +147,49 @@ local function korFolder()
 end
 
 local function rightLeg(char)
-    local up = char:FindFirstChild("RightUpperLeg") or char:FindFirstChild("Right Leg")
-    local lo = char:FindFirstChild("RightLowerLeg") or char:FindFirstChild("Right Lower Leg")
-    local ft = char:FindFirstChild("RightFoot") or char:FindFirstChild("Right Foot")
-    return up, lo, ft
+    return char:FindFirstChild("RightUpperLeg") or char:FindFirstChild("Right Leg"),
+           char:FindFirstChild("RightLowerLeg") or char:FindFirstChild("Right Lower Leg"),
+           char:FindFirstChild("RightFoot") or char:FindFirstChild("Right Foot")
+end
+
+local function korbloxBusy(char)
+    local up = select(1, rightLeg(char))
+    if not up or not KOR_FOLDER or not KOR_FOLDER.Parent then return false end
+    for _, p in ipairs(KOR_FOLDER:GetChildren()) do
+        local w = p:FindFirstChildWhichIsA("Weld")
+        if w and w.Part0 == up then return true end
+    end
+    return false
 end
 
 local function clearKorblox(char)
     if not char then return end
-    local up = rightLeg(char)
-    local f = KOR_FOLDER
-    if f then
-        for _, p in ipairs(f:GetChildren()) do
-            local w = p:FindFirstChildWhichIsA("WeldConstraint")
-            if w and w.Part1 and w.Part1:IsDescendantOf(char) then p:Destroy() end
+    local m = char:FindFirstChild("svd_kor_mesh")
+    if m then m:Destroy() end
+
+    local saved = char:GetAttribute("svd_mesh")
+    if saved then
+        local mesh, tex = string.match(saved, "^(.-)|(.*)$")
+        if mesh then
+            local cm = Instance.new("CharacterMesh")
+            cm.Name = "svd_kor_restore"
+            cm.BodyPart = Enum.BodyPart.RightLeg
+            cm.MeshId = mesh
+            cm.OverlayTextureId = tex or ""
+            cm.Parent = char
+        end
+        char:SetAttribute("svd_mesh", nil)
+    end
+
+    if KOR_FOLDER and KOR_FOLDER.Parent then
+        for _, p in ipairs(KOR_FOLDER:GetChildren()) do
+            local w = p:FindFirstChildWhichIsA("Weld")
+            if w and w.Part0 and w.Part0:IsDescendantOf(char) then p:Destroy() end
         end
     end
-    local a, b, c = rightLeg(char)
-    for _, p in ipairs({a, b, c}) do
+
+    local up, lo, ft = rightLeg(char)
+    for _, p in ipairs({up, lo, ft}) do
         if p then
             local o = p:GetAttribute("svd_kor")
             if o ~= nil then
@@ -237,20 +200,10 @@ local function clearKorblox(char)
     end
 end
 
-local function korbloxBusy(char)
-    if not KOR_FOLDER or not KOR_FOLDER.Parent then return false end
-    local up = char:FindFirstChild("RightUpperLeg") or char:FindFirstChild("Right Leg")
-    if not up then return false end
-    for _, p in ipairs(KOR_FOLDER:GetChildren()) do
-        local w = p:FindFirstChildWhichIsA("WeldConstraint")
-        if w and w.Part1 == up then return true end
-    end
-    return false
-end
-
-local function buildKorblox(char)
+local function buildKorbloxLeg(char)
     local up, lo, ft = rightLeg(char)
     if not up then return end
+
     local top = up.CFrame * CFrame.new(0, up.Size.Y / 2, 0)
     local bottom
     if ft then
@@ -260,15 +213,16 @@ local function buildKorblox(char)
     else
         bottom = up.CFrame * CFrame.new(0, -up.Size.Y, 0)
     end
+
     local delta = top.Position - bottom.Position
     local len = math.clamp(delta.Magnitude, 0.5, 9)
     local mid = (top.Position + bottom.Position) / 2
-    local w = math.clamp(math.max(up.Size.X, up.Size.Z) * 1.05, 0.3, 1.2)
+    local w = math.clamp(math.max(up.Size.X, up.Size.Z), 0.3, 1.2)
 
     local part = Instance.new("Part")
     part.Name = "svd_korblox_leg"
     part.Size = Vector3.new(w, len, w)
-    part.CFrame = CFrame.lookAt(mid, mid + up.CFrame.RightVector, Vector3.new(0, 1, 0))
+    part.Massless = true
     part.Anchored = false
     part.CanCollide = false
     part.CanQuery = false
@@ -276,15 +230,22 @@ local function buildKorblox(char)
     part.CastShadow = true
     part.TopSurface = Enum.SurfaceType.Smooth
     part.BottomSurface = Enum.SurfaceType.Smooth
+
     local sm = Instance.new("SpecialMesh", part)
     sm.MeshType = Enum.MeshType.FileMesh
     sm.MeshId = "rbxassetid://" .. KOR_MESH
     sm.TextureId = "rbxassetid://" .. KOR_TEX
+    sm.Scale = Vector3.new(1, 1, 1)
+
+    local c0 = up.CFrame:Inverse() * CFrame.lookAt(mid, mid + up.CFrame.RightVector, Vector3.new(0, 1, 0))
+    part.CFrame = up.CFrame * c0
     part.Parent = korFolder()
 
-    local weld = Instance.new("WeldConstraint")
-    weld.Part0 = part
-    weld.Part1 = up
+    local weld = Instance.new("Weld")
+    weld.Part0 = up
+    weld.Part1 = part
+    weld.C0 = c0
+    weld.C1 = CFrame.new()
     weld.Parent = part
 
     for _, p in ipairs({up, lo, ft}) do
@@ -298,28 +259,62 @@ end
 local function applyKorblox(on)
     local char = localChar()
     if not char then return end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hum then return end
+
     if not on then
         clearKorblox(char)
         return
     end
-    if korbloxBusy(char) then return end
-    buildKorblox(char)
+    if char:FindFirstChild("svd_kor_mesh") or korbloxBusy(char) then return end
+
+    if hum.RigType == Enum.HumanoidRigType.R6 then
+        for _, d in ipairs(char:GetChildren()) do
+            if d:IsA("CharacterMesh") and d.BodyPart == Enum.BodyPart.RightLeg and not d.Name:find("^svd_") then
+                char:SetAttribute("svd_mesh", tostring(d.MeshId) .. "|" .. tostring(d.OverlayTextureId))
+                d:Destroy()
+            end
+        end
+        local m = Instance.new("CharacterMesh")
+        m.Name = "svd_kor_mesh"
+        m.BodyPart = Enum.BodyPart.RightLeg
+        m.MeshId = "rbxassetid://" .. KOR_MESH
+        m.OverlayTextureId = "rbxassetid://" .. KOR_TEX
+        m.Parent = char
+    else
+        buildKorbloxLeg(char)
+    end
 end
 
 ---------------------------------------------------------------------------
 -- SPEED
 ---------------------------------------------------------------------------
 local SpeedBase = {}
+local speedCur
 
 local function restoreSpeed()
     for hum, base in pairs(SpeedBase) do
         if hum and hum.Parent then hum.WalkSpeed = base end
     end
+    speedCur = nil
 end
 
--- safe: только WalkSpeed (сервер не ругается)
--- velocity: WalkSpeed + мягкая подкачка горизонтальной скорости
--- cframe: WalkSpeed + сдвиг корня (ломается на серверной валидации)
+local function syncMirrors()
+    local char = localChar()
+    if not char then return end
+    for _, d in ipairs(char:GetChildren()) do
+        if d:IsA("NumberValue") and d.Name:lower():find("speed") then
+            pcall(function() d.Value = State.speed end)
+        end
+    end
+    for _, d in ipairs(LP:GetChildren()) do
+        if d:IsA("NumberValue") and d.Name:lower():find("speed") then
+            pcall(function() d.Value = State.speed end)
+        end
+    end
+end
+
+-- Stepped: до физики, перебивает контроллер игры; плавный подъём без резинки
 local function speedStep(dt)
     if not State.enabled.speed then return end
     local hum = localHumanoid()
@@ -328,24 +323,26 @@ local function speedStep(dt)
     if not root then return end
 
     if SpeedBase[hum] == nil then SpeedBase[hum] = hum.WalkSpeed end
-    if math.abs(hum.WalkSpeed - State.speed) > 0.05 then hum.WalkSpeed = State.speed end
+    if speedCur == nil then speedCur = hum.WalkSpeed end
+
+    speedCur = speedCur + (State.speed - speedCur) * math.clamp(dt * 9, 0, 1)
+    if math.abs(hum.WalkSpeed - speedCur) > 0.05 then hum.WalkSpeed = speedCur end
 
     if State.speedMode == "safe" then return end
-
     local mv = hum.MoveDirection
     if mv.Magnitude < 0.1 then return end
-    local dir = mv.Unit
-    local v = root.AssemblyLinearVelocity
 
+    local v = root.AssemblyLinearVelocity
     if State.speedMode == "velocity" then
-        local want = dir * State.speed
-        local horiz = Vector3.new(v.X, 0, v.Z)
-        local a = math.clamp(dt * 14, 0, 1)
-        local nx = horiz.X + (want.X - horiz.X) * a
-        local nz = horiz.Z + (want.Z - horiz.Z) * a
-        root.AssemblyLinearVelocity = Vector3.new(nx, v.Y, nz)
+        local want = mv.Unit * State.speed
+        local a = math.clamp(dt * 16, 0, 1)
+        root.AssemblyLinearVelocity = Vector3.new(
+            v.X + (want.X - v.X) * a,
+            v.Y,
+            v.Z + (want.Z - v.Z) * a
+        )
     elseif State.speedMode == "cframe" then
-        root.CFrame = root.CFrame + dir * (State.speed * dt)
+        root.CFrame = root.CFrame + mv.Unit * (State.speed * dt)
         root.AssemblyLinearVelocity = Vector3.new(0, v.Y, 0)
     end
 end
@@ -416,15 +413,15 @@ local function restoreNoclip()
 end
 
 ---------------------------------------------------------------------------
--- DRAWING CORE
+-- DRAWING
 ---------------------------------------------------------------------------
-local Store, ObjCache = {}, {}
+local Store, ObjCache, KillerHL = {}, {}, {}
 for _, f in ipairs(FEATURES) do Store[f.id] = {} end
 
 local FACES = {
-    Vector3.new(1, 0, 0), Vector3.new(-1, 0, 0),
-    Vector3.new(0, 1, 0), Vector3.new(0, -1, 0),
-    Vector3.new(0, 0, 1), Vector3.new(0, 0, -1),
+    {n = Vector3.new(1, 0, 0)}, {n = Vector3.new(-1, 0, 0)},
+    {n = Vector3.new(0, 1, 0)}, {n = Vector3.new(0, -1, 0)},
+    {n = Vector3.new(0, 0, 1)}, {n = Vector3.new(0, 0, -1)},
 }
 
 local function mk(class)
@@ -433,36 +430,30 @@ local function mk(class)
     return ok and o or nil
 end
 
-local function alive(ent, f)
-    if f.kind == "player" then
-        local c = ent.Character
-        return c ~= nil and c.Parent ~= nil
-    end
-    return ent.Parent ~= nil
-end
-
 local function destroyRec(rec)
-    for _, l in ipairs(rec.lines) do pcall(function() l:Remove() end) end
+    if rec.lines then for _, l in ipairs(rec.lines) do pcall(function() l:Remove() end) end end
     if rec.quad then pcall(function() rec.quad:Remove() end) end
     if rec.name then pcall(function() rec.name:Remove() end) end
     if rec.dist then pcall(function() rec.dist:Remove() end) end
 end
 
 local function hideRec(rec)
-    for _, l in ipairs(rec.lines) do l.Visible = false end
+    if rec.lines then for _, l in ipairs(rec.lines) do l.Visible = false end end
     if rec.quad then rec.quad.Visible = false end
     if rec.name then rec.name.Visible = false end
     if rec.dist then rec.dist.Visible = false end
 end
 
-local function newPlayerRec(id)
+local function newRec(id, box)
     local col = State.colors[id]
     local rec = {lines = {}}
-    for i = 1, 4 do
-        local l = mk("Line")
-        if not l then return nil end
-        l.Color, l.Thickness, l.Transparency, l.Visible = col, 1, 1, false
-        rec.lines[i] = l
+    if box then
+        for i = 1, 4 do
+            local l = mk("Line")
+            if not l then return nil end
+            l.Color, l.Thickness, l.Transparency, l.Visible = col, 1, 1, false
+            rec.lines[i] = l
+        end
     end
     rec.name = mk("Text")
     rec.dist = mk("Text")
@@ -476,7 +467,7 @@ end
 local function newObjRec(id)
     local q = mk("Quad")
     if not q then return nil end
-    q.Color, q.Thickness, q.Filled, q.Transparency, q.Visible = State.colors[id], 1, true, 0.45, false
+    q.Color, q.Filled, q.Transparency, q.Visible = State.colors[id], true, 0.5, false
     return {lines = {}, quad = q}
 end
 
@@ -496,7 +487,7 @@ local function rect(cf, size)
             end
         end
     end
-    if n < 3 or maxX - minX < 1 or maxY - minY < 1 then return nil end
+    if n < 3 then return nil end
     return minX, minY, maxX, maxY
 end
 
@@ -522,31 +513,63 @@ local function faceCorners(n)
     end
 end
 
-local function drawQuad(rec, part)
-    if not Camera then return end
-    local toCam = Camera.CFrame.Position - part.Position
-    if toCam.Magnitude < 0.01 then return end
+-- выбираем самую большую грань, обращённую к камере: плоские окна и паллеты читаются нормально
+local function bestFace(part)
+    local s = part.Size
+    local area = {
+        s.Y * s.Z, s.Y * s.Z,
+        s.X * s.Z, s.X * s.Z,
+        s.X * s.Y, s.X * s.Y,
+    }
+    local maxA = 0
+    for i = 1, 6 do if area[i] > maxA then maxA = area[i] end end
+    if maxA <= 0 then return nil end
+
+    local toCam = (Camera.CFrame.Position - part.Position)
+    if toCam.Magnitude < 0.01 then return nil end
     toCam = toCam.Unit
 
-    local best, bestDot = nil, -2
-    for _, n in ipairs(FACES) do
-        local d = part.CFrame:VectorToWorldSpace(n):Dot(toCam)
-        if d > bestDot then best, bestDot = n, d end
+    local best, bestScore = nil, -math.huge
+    for i, f in ipairs(FACES) do
+        local wn = part.CFrame:VectorToWorldSpace(f.n)
+        local score = wn:Dot(toCam) + (area[i] / maxA) * 2.5
+        if score > bestScore then best, bestScore = f.n, score end
     end
-    if not best then return end
+    return best
+end
+
+local function drawQuad(rec, part)
+    if not Camera then return end
+    local n = bestFace(part)
+    if not n then return end
 
     local pts, minX, minY, maxX, maxY = {}, math.huge, math.huge, -math.huge, -math.huge
-    for _, c in ipairs(faceCorners(best)) do
+    for _, c in ipairs(faceCorners(n)) do
         local sp = Camera:WorldToViewportPoint(part.CFrame * (c * part.Size))
         if sp.Z <= 0 then return end
         pts[#pts + 1] = Vector2.new(sp.X, sp.Y)
         minX = math.min(minX, sp.X); minY = math.min(minY, sp.Y)
         maxX = math.max(maxX, sp.X); maxY = math.max(maxY, sp.Y)
     end
-    if maxX - minX < 2 or maxY - minY < 2 then return end
+
+    local w, h = maxX - minX, maxY - minY
+    if w < 1 or h < 1 then return end
+
+    -- тонкие полосы расширяем до читаемого минимума
+    if w < 5 then
+        local cx = (minX + maxX) / 2
+        minX, maxX = cx - 2.5, cx + 2.5
+    end
+    if h < 5 then
+        local cy = (minY + maxY) / 2
+        minY, maxY = cy - 2.5, cy + 2.5
+    end
 
     local q = rec.quad
-    q.PointA, q.PointB, q.PointC, q.PointD = pts[1], pts[2], pts[3], pts[4]
+    q.PointA = Vector2.new(minX, minY)
+    q.PointB = Vector2.new(maxX, minY)
+    q.PointC = Vector2.new(maxX, maxY)
+    q.PointD = Vector2.new(minX, maxY)
     q.Visible = true
 end
 
@@ -559,27 +582,62 @@ local function isKiller(plr, char)
     return false
 end
 
-local function renderPlayer(id, plr, frame)
+---------------------------------------------------------------------------
+-- KILLER HIGHLIGHT
+---------------------------------------------------------------------------
+local function killerHL(ent, adornee, id)
+    local hl = KillerHL[ent]
+    if hl and hl.Parent then return hl end
+    hl = Instance.new("Highlight")
+    hl.Name = "svd_killer"
+    hl.Adornee = adornee
+    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    hl.FillColor = State.colors[id]
+    hl.FillTransparency = 0.5
+    hl.OutlineTransparency = 1
+    hl.Parent = adornee
+    KillerHL[ent] = hl
+    return hl
+end
+
+local function dropKillerHL(ent)
+    local hl = KillerHL[ent]
+    if hl then pcall(function() hl:Destroy() end) end
+    KillerHL[ent] = nil
+end
+
+---------------------------------------------------------------------------
+-- RENDER
+---------------------------------------------------------------------------
+local function renderPlayer(id, plr, frame, box)
     local char = plr.Character
     if not char or not char.Parent then return end
     local hrp = char:FindFirstChild("HumanoidRootPart")
     local hum = char:FindFirstChildOfClass("Humanoid")
     if not hrp or not hum or hum.Health <= 0 then return end
 
-    local cf, size = char:GetBoundingBox()
-    local a, b, c, d = rect(cf, size)
-    if not a then return end
+    local a, b, c, d
+    if box then
+        local cf, size = char:GetBoundingBox()
+        a, b, c, d = rect(cf, size)
+        if not a then return end
+    else
+        local sp = Camera:WorldToViewportPoint(hrp.Position + Vector3.new(0, 2.4, 0))
+        if sp.Z <= 0 then return end
+        a, b, c, d = sp.X, sp.Y, sp.X, sp.Y
+    end
 
     local recs = Store[id]
     local rec = recs[plr]
     if not rec then
-        rec = newPlayerRec(id)
+        rec = newRec(id, box)
         if not rec then return end
         recs[plr] = rec
     end
     rec.seen = frame
 
-    drawBox(rec, a, b, c, d)
+    if box then drawBox(rec, a, b, c, d) end
+
     local dist = math.floor((Camera.CFrame.Position - hrp.Position).Magnitude)
     rec.name.Text     = plr.DisplayName or plr.Name
     rec.name.Position = Vector2.new((a + c) / 2, b - 16)
@@ -589,25 +647,21 @@ local function renderPlayer(id, plr, frame)
     rec.dist.Visible  = true
 end
 
-local function renderKillerNPCs(id, frame)
-    for _, obj in ipairs(CS:GetTagged("Killer")) do
-        if not Players:GetPlayerFromCharacter(obj) then
-            local part
-            if obj:IsA("Model") then part = obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart")
-            elseif obj:IsA("BasePart") then part = obj end
-            if part and part.Parent then
-                local recs = Store[id]
-                local rec = recs[obj]
-                if not rec then
-                    rec = newObjRec(id)
-                    if rec then recs[obj] = rec end
-                end
-                if rec then
-                    rec.seen = frame
-                    drawQuad(rec, part)
-                end
-            end
-        end
+local function renderKillerNPC(id, obj, frame)
+    local part
+    if obj:IsA("Model") then part = obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart")
+    elseif obj:IsA("BasePart") then part = obj end
+    if not part or not part.Parent then return end
+
+    local recs = Store[id]
+    local rec = recs[obj]
+    if not rec then
+        rec = newObjRec(id)
+        if rec then recs[obj] = rec end
+    end
+    if rec then
+        rec.seen = frame
+        drawQuad(rec, part)
     end
 end
 
@@ -659,27 +713,47 @@ end
 local function updateESP()
     if not Drawing or not Camera then return end
     local frame = tick()
-    for _, f in ipairs(FEATURES) do
-        local recs = Store[f.id]
-        if State.enabled[f.id] then
-            if f.kind == "player" then
-                local wantKiller = (f.id == "Killers")
-                for _, plr in ipairs(Players:GetPlayers()) do
-                    if plr ~= LP and plr.Character then
-                        if isKiller(plr, plr.Character) == wantKiller then
-                            renderPlayer(f.id, plr, frame)
-                        end
-                    end
-                end
-                if wantKiller then renderKillerNPCs(f.id, frame) end
-            else
-                renderObjects(f.id, ObjCache[f.id], frame)
+
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LP and plr.Character then
+            local kill = isKiller(plr, plr.Character)
+            if kill and State.enabled.Killers then
+                renderPlayer("Killers", plr, frame, false)
+                killerHL(plr, plr.Character, "Killers")
+            elseif not kill and State.enabled.Players then
+                renderPlayer("Players", plr, frame, true)
             end
         end
+    end
+
+    if State.enabled.Killers then
+        for _, obj in ipairs(CS:GetTagged("Killer")) do
+            if not Players:GetPlayerFromCharacter(obj) then
+                renderKillerNPC("Killers", obj, frame)
+                killerHL(obj, obj, "Killers")
+            end
+        end
+    end
+
+    if State.enabled.Pallets    then renderObjects("Pallets", ObjCache.Pallets, frame) end
+    if State.enabled.Windows    then renderObjects("Windows", ObjCache.Windows, frame) end
+    if State.enabled.Generators then renderObjects("Generators", ObjCache.Generators, frame) end
+    if State.enabled.Exits      then renderObjects("Exits", ObjCache.Exits, frame) end
+
+    for id, recs in pairs(Store) do
+        local on = State.enabled[id]
         for ent, rec in pairs(recs) do
             if rec.seen ~= frame then
-                if not alive(ent, f) then
-                    destroyRec(rec); recs[ent] = nil
+                local gone = true
+                if id == "Killers" or id == "Players" then
+                    gone = not (ent.Character and ent.Character.Parent)
+                else
+                    gone = not ent.Parent
+                end
+                if gone or not on then
+                    destroyRec(rec)
+                    recs[ent] = nil
+                    if id == "Killers" then dropKillerHL(ent) end
                 else
                     hideRec(rec)
                 end
@@ -691,16 +765,23 @@ end
 local function applyColor(id)
     local col = State.colors[id]
     for _, rec in pairs(Store[id]) do
-        for _, l in ipairs(rec.lines) do l.Color = col end
+        if rec.lines then for _, l in ipairs(rec.lines) do l.Color = col end end
         if rec.quad then rec.quad.Color = col end
         if rec.name then rec.name.Color = col end
         if rec.dist then rec.dist.Color = col end
+    end
+    if id == "Killers" then
+        for _, hl in pairs(KillerHL) do
+            if hl and hl.Parent then hl.FillColor = col end
+        end
     end
 end
 
 ---------------------------------------------------------------------------
 -- UI
 ---------------------------------------------------------------------------
+local BG, ROW, TXT, SUB = Color3.fromRGB(24, 24, 24), Color3.fromRGB(32, 32, 32), Color3.fromRGB(226, 226, 226), Color3.fromRGB(148, 148, 148)
+
 local gui = Instance.new("ScreenGui")
 gui.Name = "sleepvd"
 gui.ResetOnSpawn = false
@@ -709,100 +790,67 @@ gui.DisplayOrder = 5000
 gui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
 
 local main = Instance.new("Frame")
-main.Size = UDim2.fromOffset(404, 0)
+main.Size = UDim2.fromOffset(244, 0)
 main.AutomaticSize = Enum.AutomaticSize.Y
-main.Position = UDim2.new(0.5, -202, 0.28, 0)
-main.BackgroundColor3 = Color3.fromRGB(22, 22, 22)
+main.Position = UDim2.new(0.5, -122, 0.24, 0)
+main.BackgroundColor3 = BG
 main.BorderSizePixel = 0
 main.Parent = gui
 
-local mc = Instance.new("UICorner"); mc.CornerRadius = UDim.new(0, 6); mc.Parent = main
-local ms = Instance.new("UIStroke");  ms.Color = Color3.fromRGB(48, 48, 48); ms.Thickness = 1; ms.Parent = main
+local mc = Instance.new("UICorner"); mc.CornerRadius = UDim.new(0, 8); mc.Parent = main
+local ms = Instance.new("UIStroke");  ms.Color = Color3.fromRGB(50, 50, 50); ms.Parent = main
 
 local mlay = Instance.new("UIListLayout")
 mlay.SortOrder = Enum.SortOrder.LayoutOrder
-mlay.HorizontalAlignment = Enum.HorizontalAlignment.Center
 mlay.Parent = main
 
 local mpad = Instance.new("UIPadding")
-mpad.PaddingLeft, mpad.PaddingRight, mpad.PaddingBottom = UDim.new(0, 8), UDim.new(0, 8), UDim.new(0, 8)
+mpad.PaddingLeft, mpad.PaddingRight = UDim.new(0, 10), UDim.new(0, 10)
+mpad.PaddingTop, mpad.PaddingBottom = UDim.new(0, 10), UDim.new(0, 10)
 mpad.Parent = main
 
 local top = Instance.new("Frame")
-top.Size = UDim2.new(1, 16, 0, 30)
+top.Size = UDim2.new(1, 0, 0, 20)
 top.BackgroundTransparency = 1
 top.LayoutOrder = 1
 top.Parent = main
 
 local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -14, 1, 0)
-title.Position = UDim2.fromOffset(12, 0)
+title.Size = UDim2.fromScale(1, 1)
 title.BackgroundTransparency = 1
 title.Font = Enum.Font.GothamMedium
 title.TextSize = 13
 title.TextXAlignment = Enum.TextXAlignment.Left
-title.TextColor3 = Color3.fromRGB(215, 215, 215)
+title.TextColor3 = TXT
 title.Text = "sleepvd"
 title.Parent = top
 
-local div = Instance.new("Frame")
-div.Size = UDim2.new(1, 0, 0, 1)
-div.BackgroundColor3 = Color3.fromRGB(42, 42, 42)
-div.BorderSizePixel = 0
-div.LayoutOrder = 2
-div.Parent = main
+local body = Instance.new("Frame")
+body.Size = UDim2.new(1, 0, 0, 0)
+body.AutomaticSize = Enum.AutomaticSize.Y
+body.BackgroundTransparency = 1
+body.LayoutOrder = 2
+body.Parent = main
 
-local list = Instance.new("Frame")
-list.Size = UDim2.new(1, 0, 0, 0)
-list.AutomaticSize = Enum.AutomaticSize.Y
-list.BackgroundTransparency = 1
-list.LayoutOrder = 3
-list.Parent = main
+local blay = Instance.new("UIListLayout")
+blay.Padding = UDim.new(0, 3)
+blay.SortOrder = Enum.SortOrder.LayoutOrder
+blay.Parent = body
 
-local grid = Instance.new("UIGridLayout")
-grid.CellSize = UDim2.fromOffset(190, 23)
-grid.CellPadding = UDim2.fromOffset(4, 3)
-grid.FillDirection = Enum.FillDirection.Horizontal
-grid.FillDirectionMaxCells = 2
-grid.SortOrder = Enum.SortOrder.LayoutOrder
-grid.Parent = list
-
-local listPad = Instance.new("UIPadding")
-listPad.PaddingTop = UDim.new(0, 6)
-listPad.Parent = list
-
-local sect = Instance.new("Frame")
-sect.Size = UDim2.new(1, 0, 0, 0)
-sect.AutomaticSize = Enum.AutomaticSize.Y
-sect.BackgroundTransparency = 1
-sect.LayoutOrder = 4
-sect.Parent = main
-
-local slay = Instance.new("UIListLayout")
-slay.Padding = UDim.new(0, 3)
-slay.SortOrder = Enum.SortOrder.LayoutOrder
-slay.Parent = sect
-
-local sectPad = Instance.new("UIPadding")
-sectPad.PaddingTop = UDim.new(0, 6)
-sectPad.PaddingBottom = UDim.new(0, 2)
-sectPad.Parent = sect
-
-local Swatches, Binds, Toggles, Labels, Dots, Values = {}, {}, {}, {}, {}, {}
-local TrackApply = {}
+local Swatches, Binds, Toggles, Labels, Dots, Values, TrackApply = {}, {}, {}, {}, {}, {}, {}
 local listening, dragTrack
 
 local function refresh(id)
     local sw, b, tg, lb, dt = Swatches[id], Binds[id], Toggles[id], Labels[id], Dots[id]
     local on = State.enabled[id]
     if sw then sw.BackgroundColor3 = State.colors[id] end
-    if lb then lb.TextColor3 = on and Color3.fromRGB(228, 228, 228) or Color3.fromRGB(150, 150, 150) end
-    if tg then tg.BackgroundColor3 = on and Color3.fromRGB(52, 52, 52) or Color3.fromRGB(34, 34, 34) end
-    if dt then dt.BackgroundColor3 = on and Color3.fromRGB(232, 232, 232) or Color3.fromRGB(92, 92, 92) end
+    if lb then lb.TextColor3 = on and TXT or SUB end
+    if tg then tg.BackgroundColor3 = on and Color3.fromRGB(56, 56, 56) or Color3.fromRGB(36, 36, 36) end
+    if dt then dt.BackgroundColor3 = on and Color3.fromRGB(232, 232, 232) or Color3.fromRGB(94, 94, 94) end
     if b then
         local k = State.binds[id]
         b.Text = listening == id and "..." or (k and k.Name or "-")
-        b.TextColor3 = k and Color3.fromRGB(205, 205, 205) or Color3.fromRGB(105, 105, 105)
+        b.TextColor3 = k and Color3.fromRGB(206, 206, 206) or Color3.fromRGB(104, 104, 104)
     end
     if Values[id] then
         if id == "speed" then Values[id].Text = tostring(math.floor(State.speed))
@@ -811,7 +859,17 @@ local function refresh(id)
     end
 end
 
-local handlers = {}
+local handlers = {
+    headless = applyHeadless,
+    korblox  = applyKorblox,
+    noclip   = function(v) if not v then restoreNoclip() end end,
+    speed    = function(v) if not v then restoreSpeed() else syncMirrors() end end,
+    fov      = function(v) if v then applyFov() end end,
+    jump     = function(v) if v then doJump() end end,
+}
+for _, id in ipairs({"Pallets", "Windows", "Generators", "Exits"}) do
+    handlers[id] = function() scanObjects() end
+end
 
 local function setEnabled(id, v)
     State.enabled[id] = v
@@ -821,84 +879,46 @@ local function setEnabled(id, v)
     save()
 end
 
-handlers.headless = function(v) applyHeadless(v) end
-handlers.korblox  = function(v) applyKorblox(v) end
-handlers.noclip   = function(v) if not v then restoreNoclip() end end
-handlers.speed    = function(v) if not v then restoreSpeed() end end
-handlers.fov      = function(v) if v then applyFov() end end
-handlers.jump     = function(v) if v then doJump() end end
-handlers.Pallets    = function(v) if v then scanObjects() end end
-handlers.Windows    = function(v) if v then scanObjects() end end
-handlers.Generators = function(v) if v then scanObjects() end end
-handlers.Exits      = function(v) if v then scanObjects() end end
+local function section(label)
+    local f = Instance.new("Frame")
+    f.Size = UDim2.new(1, 0, 0, 16)
+    f.BackgroundTransparency = 1
+    f.Parent = body
 
-local function bindButton(r, id, xOff)
-    local b = Instance.new("TextButton")
-    b.Size = UDim2.fromOffset(38, 15)
-    b.Position = UDim2.new(1, xOff or -46, 0.5, -7)
-    b.BackgroundColor3 = Color3.fromRGB(42, 42, 42)
-    b.BorderSizePixel = 0
-    b.Font = Enum.Font.Gotham
-    b.TextSize = 10
-    b.TextColor3 = Color3.fromRGB(105, 105, 105)
-    b.Text = "-"
-    b.AutoButtonColor = false
-    b.Parent = r
-    local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(0, 3); bc.Parent = b
-    Binds[id] = b
-    b.MouseButton1Click:Connect(function()
-        listening = (listening == id) and nil or id
-        refresh(id)
-    end)
-    b.MouseButton2Click:Connect(function()
-        State.binds[id] = nil
-        refresh(id)
-        save()
-    end)
-    return b
+    local t = Instance.new("TextLabel")
+    t.Size = UDim2.fromOffset(80, 16)
+    t.BackgroundTransparency = 1
+    t.Font = Enum.Font.GothamBold
+    t.TextSize = 9
+    t.TextXAlignment = Enum.TextXAlignment.Left
+    t.TextColor3 = Color3.fromRGB(112, 112, 112)
+    t.Text = label
+    t.Parent = f
+
+    local line = Instance.new("Frame")
+    line.Size = UDim2.new(1, -86, 0, 1)
+    line.Position = UDim2.fromOffset(86, 8)
+    line.BackgroundColor3 = Color3.fromRGB(42, 42, 42)
+    line.BorderSizePixel = 0
+    line.Parent = f
 end
 
-local function toggleButton(r, id, xOff)
-    local tg = Instance.new("TextButton")
-    tg.Size = UDim2.fromOffset(17, 17)
-    tg.Position = UDim2.new(1, xOff or -70, 0.5, -8)
-    tg.BackgroundColor3 = Color3.fromRGB(34, 34, 34)
-    tg.BorderSizePixel = 0
-    tg.Text = ""
-    tg.AutoButtonColor = false
-    tg.Parent = r
-    local tgc = Instance.new("UICorner"); tgc.CornerRadius = UDim.new(0, 4); tgc.Parent = tg
-    local dot = Instance.new("Frame")
-    dot.Size = UDim2.fromOffset(7, 7)
-    dot.Position = UDim2.new(0.5, -3, 0.5, -3)
-    dot.BackgroundColor3 = Color3.fromRGB(92, 92, 92)
-    dot.BorderSizePixel = 0
-    dot.Parent = tg
-    local dotc = Instance.new("UICorner"); dotc.CornerRadius = UDim.new(1, 0); dotc.Parent = dot
-    Dots[id] = dot
-    Toggles[id] = tg
-    tg.MouseButton1Click:Connect(function()
-        setEnabled(id, not State.enabled[id])
-    end)
-    return tg
-end
-
-local function baseRow(id, label, height, container)
+local function baseRow(id, label, height)
     local r = Instance.new("Frame")
-    r.Size = height and UDim2.new(1, 0, 0, height) or UDim2.fromOffset(190, 23)
-    r.BackgroundColor3 = Color3.fromRGB(31, 31, 31)
+    r.Size = UDim2.new(1, 0, 0, height or 24)
+    r.BackgroundColor3 = ROW
     r.BorderSizePixel = 0
-    r.Parent = container or list
-    local rc = Instance.new("UICorner"); rc.CornerRadius = UDim.new(0, 4); rc.Parent = r
+    r.Parent = body
+    local rc = Instance.new("UICorner"); rc.CornerRadius = UDim.new(0, 5); rc.Parent = r
 
     local txt = Instance.new("TextLabel")
-    txt.Size = UDim2.new(1, height and -160 or -94, 0, height or 23)
+    txt.Size = UDim2.new(1, -108, 0, height or 24)
     txt.Position = UDim2.fromOffset(10, 0)
     txt.BackgroundTransparency = 1
     txt.Font = Enum.Font.Gotham
     txt.TextSize = 11
     txt.TextXAlignment = Enum.TextXAlignment.Left
-    txt.TextColor3 = Color3.fromRGB(150, 150, 150)
+    txt.TextColor3 = SUB
     txt.Text = label
     txt.Parent = r
     Labels[id] = txt
@@ -911,60 +931,106 @@ local function baseRow(id, label, height, container)
     return r
 end
 
-local function row(id, label, withSwatch)
+local function bindButton(r, id)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.fromOffset(40, 16)
+    b.Position = UDim2.new(1, -48, 0.5, -8)
+    b.BackgroundColor3 = Color3.fromRGB(44, 44, 44)
+    b.BorderSizePixel = 0
+    b.Font = Enum.Font.Gotham
+    b.TextSize = 10
+    b.TextColor3 = Color3.fromRGB(104, 104, 104)
+    b.Text = "-"
+    b.AutoButtonColor = false
+    b.Parent = r
+    local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(0, 4); bc.Parent = b
+    Binds[id] = b
+    b.MouseButton1Click:Connect(function()
+        listening = (listening == id) and nil or id
+        refresh(id)
+    end)
+    b.MouseButton2Click:Connect(function()
+        State.binds[id] = nil
+        refresh(id)
+        save()
+    end)
+end
+
+local function toggleButton(r, id)
+    local tg = Instance.new("TextButton")
+    tg.Size = UDim2.fromOffset(18, 18)
+    tg.Position = UDim2.new(1, -74, 0.5, -9)
+    tg.BackgroundColor3 = Color3.fromRGB(36, 36, 36)
+    tg.BorderSizePixel = 0
+    tg.Text = ""
+    tg.AutoButtonColor = false
+    tg.Parent = r
+    local tgc = Instance.new("UICorner"); tgc.CornerRadius = UDim.new(0, 5); tgc.Parent = tg
+    local dot = Instance.new("Frame")
+    dot.Size = UDim2.fromOffset(8, 8)
+    dot.Position = UDim2.new(0.5, -4, 0.5, -4)
+    dot.BackgroundColor3 = Color3.fromRGB(94, 94, 94)
+    dot.BorderSizePixel = 0
+    dot.Parent = tg
+    local dotc = Instance.new("UICorner"); dotc.CornerRadius = UDim.new(1, 0); dotc.Parent = dot
+    Dots[id] = dot
+    Toggles[id] = tg
+    tg.MouseButton1Click:Connect(function()
+        setEnabled(id, not State.enabled[id])
+    end)
+end
+
+local function row(id, label, swatch)
     local r = baseRow(id, label)
     toggleButton(r, id)
-
-    if withSwatch then
+    bindButton(r, id)
+    if swatch then
         local sw = Instance.new("TextButton")
-        sw.Size = UDim2.fromOffset(13, 13)
-        sw.Position = UDim2.new(1, -50, 0.5, -6)
+        sw.Size = UDim2.fromOffset(14, 14)
+        sw.Position = UDim2.new(1, -96, 0.5, -7)
         sw.BackgroundColor3 = State.colors[id]
         sw.BorderSizePixel = 0
         sw.Text = ""
         sw.AutoButtonColor = false
         sw.Parent = r
-        local sc = Instance.new("UICorner"); sc.CornerRadius = UDim.new(0, 3); sc.Parent = sw
-        local ss = Instance.new("UIStroke"); ss.Color = Color3.fromRGB(60, 60, 60); ss.Parent = sw
+        local sc = Instance.new("UICorner"); sc.CornerRadius = UDim.new(0, 4); sc.Parent = sw
+        local ss = Instance.new("UIStroke"); ss.Color = Color3.fromRGB(58, 58, 58); ss.Parent = sw
         Swatches[id] = sw
         sw.MouseButton1Click:Connect(function()
             local ap = sw.AbsolutePosition
             openPicker(id, Vector2.new(math.min(ap.X, gui.AbsoluteSize.X - 180), ap.Y + 18))
         end)
-        bindButton(r, id, -24)
-    else
-        bindButton(r, id)
     end
 end
 
 local function sliderRow(id, label, min, max, get, set, fmt)
-    local r = baseRow(id, label, 44, sect)
-    toggleButton(r, id, -70)
-    bindButton(r, id, -46)
+    local r = baseRow(id, label, 42)
+    toggleButton(r, id)
+    bindButton(r, id)
 
     local val = Instance.new("TextLabel")
-    val.Size = UDim2.fromOffset(30, 16)
-    val.Position = UDim2.new(1, -106, 0, 4)
+    val.Size = UDim2.fromOffset(32, 14)
+    val.Position = UDim2.new(1, -108, 0, 5)
     val.BackgroundTransparency = 1
     val.Font = Enum.Font.Gotham
     val.TextSize = 11
     val.TextXAlignment = Enum.TextXAlignment.Right
-    val.TextColor3 = Color3.fromRGB(200, 200, 200)
+    val.TextColor3 = TXT
     val.Text = fmt and fmt(get()) or tostring(math.floor(get()))
     val.Parent = r
     Values[id] = val
 
     local track = Instance.new("Frame")
     track.Size = UDim2.new(1, -20, 0, 5)
-    track.Position = UDim2.fromOffset(10, 30)
-    track.BackgroundColor3 = Color3.fromRGB(48, 48, 48)
+    track.Position = UDim2.fromOffset(10, 28)
+    track.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
     track.BorderSizePixel = 0
     track.Parent = r
     local tc = Instance.new("UICorner"); tc.CornerRadius = UDim.new(1, 0); tc.Parent = track
 
     local fill = Instance.new("Frame")
     fill.Size = UDim2.new((get() - min) / (max - min), 0, 1, 0)
-    fill.BackgroundColor3 = Color3.fromRGB(170, 170, 170)
+    fill.BackgroundColor3 = Color3.fromRGB(178, 178, 178)
     fill.BorderSizePixel = 0
     fill.Parent = track
     local fc = Instance.new("UICorner"); fc.CornerRadius = UDim.new(1, 0); fc.Parent = fill
@@ -973,7 +1039,7 @@ local function sliderRow(id, label, min, max, get, set, fmt)
     knob.Size = UDim2.fromOffset(9, 9)
     knob.AnchorPoint = Vector2.new(0.5, 0.5)
     knob.Position = UDim2.new((get() - min) / (max - min), 0, 0.5, 0)
-    knob.BackgroundColor3 = Color3.fromRGB(232, 232, 232)
+    knob.BackgroundColor3 = Color3.fromRGB(234, 234, 234)
     knob.BorderSizePixel = 0
     knob.Parent = track
     local kc = Instance.new("UICorner"); kc.CornerRadius = UDim.new(1, 0); kc.Parent = knob
@@ -987,10 +1053,7 @@ local function sliderRow(id, label, min, max, get, set, fmt)
         save()
     end
 
-    TrackApply[track] = function(rel)
-        setv(min + rel * (max - min))
-    end
-
+    TrackApply[track] = function(rel) setv(min + rel * (max - min)) end
     track.InputBegan:Connect(function(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1 then
             dragTrack = track
@@ -1000,24 +1063,22 @@ local function sliderRow(id, label, min, max, get, set, fmt)
 end
 
 local function cycleRow(id, label, options, get, set)
-    local r = baseRow(id, label, 23, sect)
+    local r = baseRow(id, label)
     local btn = Instance.new("TextButton")
-    btn.Size = UDim2.fromOffset(96, 15)
-    btn.Position = UDim2.new(1, -104, 0.5, -7)
-    btn.BackgroundColor3 = Color3.fromRGB(42, 42, 42)
+    btn.Size = UDim2.fromOffset(100, 16)
+    btn.Position = UDim2.new(1, -108, 0.5, -8)
+    btn.BackgroundColor3 = Color3.fromRGB(44, 44, 44)
     btn.BorderSizePixel = 0
     btn.Font = Enum.Font.Gotham
     btn.TextSize = 10
-    btn.TextColor3 = Color3.fromRGB(200, 200, 200)
+    btn.TextColor3 = TXT
     btn.Text = get()
     btn.AutoButtonColor = false
     btn.Parent = r
-    local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(0, 3); bc.Parent = btn
+    local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(0, 4); bc.Parent = btn
     Values[id] = btn
-
     btn.MouseButton1Click:Connect(function()
-        local cur = get()
-        local idx = 1
+        local cur, idx = get(), 1
         for i, o in ipairs(options) do if o == cur then idx = i end end
         local nxt = options[(idx % #options) + 1]
         set(nxt)
@@ -1026,23 +1087,28 @@ local function cycleRow(id, label, options, get, set)
     end)
 end
 
+section("esp")
 for _, f in ipairs(FEATURES) do row(f.id, f.label, true) end
+
+section("player")
 row("headless", "headless", false)
 row("korblox", "korblox", false)
-row("noclip", "noclip", false)
-row("jump", "infinite jump", false)
-row("menu", "menu", false)
 
-sliderRow("speed", "speed", 8, 200, function() return State.speed end, function(v)
-    State.speed = v
-end)
+section("movement")
+sliderRow("speed", "speed", 8, 200, function() return State.speed end, function(v) State.speed = v end)
 cycleRow("speedmode", "speed mode", {"safe", "velocity", "cframe"},
     function() return State.speedMode end,
-    function(v) State.speedMode = v end)
+    function(v) State.speedMode = v; syncMirrors() end)
+row("jump", "infinite jump", false)
+row("noclip", "noclip", false)
+
+section("camera")
 sliderRow("fov", "fov", 40, 120, function() return State.fov end, function(v)
     State.fov = v
     if State.enabled.fov then applyFov() end
 end)
+
+row("menu", "menu", false)
 
 ---------------------------------------------------------------------------
 -- COLOR PICKER
@@ -1062,11 +1128,11 @@ function openPicker(id, pos)
     local p = Instance.new("Frame")
     p.Size = UDim2.fromOffset(172, 112)
     p.Position = UDim2.fromOffset(pos.X, pos.Y)
-    p.BackgroundColor3 = Color3.fromRGB(24, 24, 24)
+    p.BackgroundColor3 = Color3.fromRGB(26, 26, 26)
     p.BorderSizePixel = 0
     p.ZIndex = 20
     p.Parent = gui
-    local pc = Instance.new("UICorner"); pc.CornerRadius = UDim.new(0, 6); pc.Parent = p
+    local pc = Instance.new("UICorner"); pc.CornerRadius = UDim.new(0, 8); pc.Parent = p
     local ps = Instance.new("UIStroke"); ps.Color = Color3.fromRGB(58, 58, 58); ps.Parent = p
     picker = p
 
@@ -1077,7 +1143,7 @@ function openPicker(id, pos)
     head.Font = Enum.Font.Gotham
     head.TextSize = 11
     head.TextXAlignment = Enum.TextXAlignment.Left
-    head.TextColor3 = Color3.fromRGB(190, 190, 190)
+    head.TextColor3 = SUB
     head.Text = id:lower()
     head.ZIndex = 21
     head.Parent = p
@@ -1088,7 +1154,7 @@ function openPicker(id, pos)
     x.BackgroundTransparency = 1
     x.Font = Enum.Font.Gotham
     x.TextSize = 12
-    x.TextColor3 = Color3.fromRGB(140, 140, 140)
+    x.TextColor3 = SUB
     x.Text = "x"
     x.ZIndex = 21
     x.Parent = p
@@ -1101,7 +1167,7 @@ function openPicker(id, pos)
     prev.BorderSizePixel = 0
     prev.ZIndex = 21
     prev.Parent = p
-    local prc = Instance.new("UICorner"); prc.CornerRadius = UDim.new(0, 3); prc.Parent = prev
+    local prc = Instance.new("UICorner"); prc.CornerRadius = UDim.new(0, 4); prc.Parent = prev
 
     local col = State.colors[id]
     local chans = {math.floor(col.R * 255), math.floor(col.G * 255), math.floor(col.B * 255)}
@@ -1116,14 +1182,14 @@ function openPicker(id, pos)
     end
 
     for i = 1, 3 do
-        local y = 26 + (i - 1) * 24
+        local y = 28 + (i - 1) * 24
         local lbl = Instance.new("TextLabel")
         lbl.Size = UDim2.fromOffset(12, 14)
         lbl.Position = UDim2.fromOffset(10, y - 4)
         lbl.BackgroundTransparency = 1
         lbl.Font = Enum.Font.Gotham
         lbl.TextSize = 10
-        lbl.TextColor3 = Color3.fromRGB(150, 150, 150)
+        lbl.TextColor3 = SUB
         lbl.Text = ({"r", "g", "b"})[i]
         lbl.ZIndex = 21
         lbl.Parent = p
@@ -1131,7 +1197,7 @@ function openPicker(id, pos)
         local track = Instance.new("Frame")
         track.Size = UDim2.new(1, -52, 0, 5)
         track.Position = UDim2.fromOffset(26, y)
-        track.BackgroundColor3 = Color3.fromRGB(48, 48, 48)
+        track.BackgroundColor3 = Color3.fromRGB(50, 50, 50)
         track.BorderSizePixel = 0
         track.ZIndex = 21
         track.Parent = p
@@ -1139,7 +1205,7 @@ function openPicker(id, pos)
 
         local fill = Instance.new("Frame")
         fill.Size = UDim2.new(chans[i] / 255, 0, 1, 0)
-        fill.BackgroundColor3 = Color3.fromRGB(175, 175, 175)
+        fill.BackgroundColor3 = Color3.fromRGB(178, 178, 178)
         fill.BorderSizePixel = 0
         fill.ZIndex = 21
         fill.Parent = track
@@ -1149,7 +1215,7 @@ function openPicker(id, pos)
         knob.Size = UDim2.fromOffset(8, 8)
         knob.AnchorPoint = Vector2.new(0.5, 0.5)
         knob.Position = UDim2.new(chans[i] / 255, 0, 0.5, 0)
-        knob.BackgroundColor3 = Color3.fromRGB(230, 230, 230)
+        knob.BackgroundColor3 = Color3.fromRGB(234, 234, 234)
         knob.BorderSizePixel = 0
         knob.ZIndex = 22
         knob.Parent = track
@@ -1161,7 +1227,7 @@ function openPicker(id, pos)
         num.BackgroundTransparency = 1
         num.Font = Enum.Font.Gotham
         num.TextSize = 10
-        num.TextColor3 = Color3.fromRGB(150, 150, 150)
+        num.TextColor3 = SUB
         num.Text = tostring(chans[i])
         num.ZIndex = 21
         num.Parent = p
@@ -1176,7 +1242,6 @@ function openPicker(id, pos)
         end
 
         TrackApply[track] = function(rel) setc(rel * 255) end
-
         track.InputBegan:Connect(function(inp)
             if inp.UserInputType == Enum.UserInputType.MouseButton1 then
                 dragTrack = track
@@ -1253,23 +1318,26 @@ local conn = RS.RenderStepped:Connect(function()
     if State.enabled.fov then pcall(applyFov) end
 end)
 
--- скорость отдельно, после физики: перебиваем контроллер игры без резинки
-local hb = RS.Heartbeat:Connect(function(dt)
+local stepped = RS.Stepped:Connect(function(_, dt)
     pcall(speedStep, dt)
 end)
 
-task.spawn(function()
-    while true do
-        pcall(scanObjects)
-        task.wait(2)
+local mirrorAcc = 0
+local hb = RS.Heartbeat:Connect(function(dt)
+    mirrorAcc = mirrorAcc + dt
+    if mirrorAcc > 0.4 then
+        mirrorAcc = 0
+        if State.enabled.speed then pcall(syncMirrors) end
     end
 end)
 
-task.spawn(function()
-    while true do
-        if State.enabled.headless then pcall(applyHeadless, true) end
-        if State.enabled.korblox then pcall(applyKorblox, true) end
-        task.wait(0.3)
+local objAcc = 0
+local scanConn = RS.Heartbeat:Connect(function(dt)
+    objAcc = objAcc + dt
+    if objAcc < 3 then return end
+    objAcc = 0
+    if State.enabled.Pallets or State.enabled.Windows or State.enabled.Generators or State.enabled.Exits then
+        pcall(scanObjects)
     end
 end)
 
@@ -1279,6 +1347,7 @@ LP.CharacterAdded:Connect(function(char)
         if not hum then return end
         task.wait(0.25)
         SpeedBase[hum] = hum.WalkSpeed
+        speedCur = nil
         if State.enabled.speed then hum.WalkSpeed = State.speed end
         if State.enabled.headless then pcall(applyHeadless, true) end
         if State.enabled.korblox then pcall(applyKorblox, true) end
@@ -1288,18 +1357,18 @@ end)
 for _, f in ipairs(FEATURES) do refresh(f.id) end
 for _, id in ipairs({"headless", "korblox", "speed", "speedmode", "fov", "jump", "noclip", "menu"}) do refresh(id) end
 
-task.spawn(scanGame)
-
 ---------------------------------------------------------------------------
 -- UNLOAD
 ---------------------------------------------------------------------------
 getgenv().sleepvd_unload = function()
-    conn:Disconnect()
-    hb:Disconnect()
+    conn:Disconnect(); stepped:Disconnect(); hb:Disconnect(); scanConn:Disconnect()
     pcall(restoreSpeed)
     pcall(restoreNoclip)
     for id, recs in pairs(Store) do
-        for _, rec in pairs(recs) do destroyRec(rec) end
+        for ent, rec in pairs(recs) do
+            destroyRec(rec)
+            dropKillerHL(ent)
+        end
         Store[id] = {}
     end
     pcall(function() gui:Destroy() end)
