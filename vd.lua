@@ -1,4 +1,4 @@
---[[ sleepvd ]]
+--[[ sleepvd ]] хуйхуй
 if getgenv and getgenv().sleepvd_unload then pcall(getgenv().sleepvd_unload) end
 
 local Players  = game:GetService("Players")
