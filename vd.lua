@@ -1,9 +1,9 @@
---[[  Sleepscript VD  ·  v1.9.4  ·  single file
-  Z — меню      Q — дэш      V — вакуум
+--[[  Sleepscript VD  ·  v1.9.5  ·  single file
+  Z — меню      Q — дэш      H — респавн
   Палитра: белый / голубой.  Всё в одном файле.
 ]]
 
-local VERSION = "1.9.4"
+local VERSION = "1.9.5"
 
 --===================== фатал =====================
 local function showFatal(msg)
@@ -109,9 +109,7 @@ local S = {
     dashCapturing = false,
 
     spinOn = false, spinSpeed = 720, autoRotSaved = nil, spinCF = nil, lastHp = nil,
-
-    vacOn = false, vacOnlyItems = true, vacRadius = 18, vacPower = 60, vacKey = Enum.KeyCode.V,
-    vacList = {}, vacBurst = 0, vacAcc = 0,
+    snapOn = false,
 
     espOn = false, espCat = { player = true, killer = true, pallet = true, window = true },
     espColor = { player = CYCLE[1], killer = CYCLE[4], pallet = CYCLE[6], window = CYCLE[2] },
@@ -120,7 +118,7 @@ local S = {
 
     skyMode = "off", skyStars = 0, skyFog = 600, skyClock = 1, skyTint = Color3.fromRGB(0, 0, 0),
     skyAmbient = Color3.fromRGB(0, 0, 0), skyOutdoor = Color3.fromRGB(0, 0, 0), skyBrightness = 1,
-    skySaved = nil, ourSky = nil, custom = false, fbOn = false, fbSaved = nil,
+    skySaved = nil, ourSky = nil, fbOn = false, fbSaved = nil,
 
     boost = false, shadowsOff = false, fxOff = false, partsOff = false, texOff = false, cap = 240, capOn = false,
     orig = {}, killedFx = {}, killedParts = {}, killedShadow = {}, killedTex = {},
@@ -167,8 +165,7 @@ local HAZ = { "kill", "damage", "dmg", "hurt", "lava", "spike", "saw", "trap", "
 local TABS = {
     { id = "look", label = "Внеш" }, { id = "esp", label = "ESP" }, { id = "move", label = "Движ" },
     { id = "fov", label = "FOV" }, { id = "sky", label = "Небо" }, { id = "fps", label = "FPS" },
-    { id = "parry", label = "Парри" }, { id = "vac", label = "Вакуум" }, { id = "mines", label = "Сапёр" },
-    { id = "misc", label = "Проч" },
+    { id = "parry", label = "Парри" }, { id = "mines", label = "Сапёр" }, { id = "misc", label = "Проч" },
 }
 
 --===================== сохранение =====================
@@ -179,15 +176,13 @@ local function saveNow()
     local c = {
         headless = CONFIG.headless, korblox = CONFIG.korbloxRight, force = CONFIG.force, turnFix = CONFIG.turnFix,
         dashOn = S.dashOn, dashKey = S.dashKey.Name, dashDist = S.dashDist, dashCool = S.dashCool,
-        spinOn = S.spinOn, spinSpeed = S.spinSpeed,
+        spinOn = S.spinOn, spinSpeed = S.spinSpeed, snapOn = S.snapOn,
         espOn = S.espOn, espFill = S.espFill, espOutline = S.espOutline,
         sky = S.skyMode, boost = S.boost, shadowsOff = S.shadowsOff, fxOff = S.fxOff,
         partsOff = S.partsOff, texOff = S.texOff, cap = S.cap, fov = S.fovOffset,
         hudOn = S.hudOn, hudX = S.hudPos and S.hudPos.X or nil, hudY = S.hudPos and S.hudPos.Y or nil,
         protect = S.protectParts, godHealth = S.godHealth, fb = S.fbOn,
         parryOn = S.parryOn, parryAggro = S.parryAggro,
-        vacOn = S.vacOn, vacKey = S.vacKey.Name, vacRadius = S.vacRadius, vacPower = S.vacPower,
-        vacOnly = S.vacOnlyItems,
     }
     local ok, data = pcall(function() return game:GetService("HttpService"):JSONEncode(c) end)
     if not ok or not data then return false end
@@ -196,13 +191,8 @@ local function saveNow()
         writefile(CFG_FILE, data)
     end)
 end
-local saveQueued = false
-local function queueSave()
-    if saveQueued then return end
-    saveQueued = true
-    task.delay(0.5, function() saveQueued = false pcall(saveNow) end)
-end
-local function withSave(fn) return function(...) pcall(queueSave) return fn(...) end end
+-- автосейва нет: пишем только по кнопке
+local function withSave(fn) return function(...) return fn(...) end end
 if canFs() then
     local ok, raw = pcall(readfile, CFG_FILE)
     if ok and type(raw) == "string" and raw ~= "" then
@@ -464,7 +454,7 @@ local function setTurnFix(on)
     end
 end
 
--- крутилка через AlignOrientation: держит вращение независимо от движения, позицию не трогает
+-- крутилка: мягкий AlignOrientation, не дёргает позицию и не спорит с движением
 local function clearSpin(root)
     if not root then return end
     local al = root:FindFirstChild("SleepSpinAlign")
@@ -481,7 +471,9 @@ local function buildSpin(root)
     al.Name = "SleepSpinAlign"
     al.Mode = Enum.OrientationAlignmentMode.OneAttachment
     al.Attachment0 = att
-    al.RigidityEnabled = true
+    al.RigidityEnabled = false
+    al.MaxTorque = 60000
+    al.Responsiveness = 45
     al.Parent = root
     S.spinCF = root.CFrame
 end
@@ -496,6 +488,10 @@ local function setSpin(on)
         if hum and S.autoRotSaved ~= nil then pcall(function() hum.AutoRotate = S.autoRotSaved end) end
         S.autoRotSaved, S.spinCF = nil, nil
     end
+end
+
+local function yawTo(dir)
+    return math.atan2(-dir.X, -dir.Z)
 end
 
 local function moveStep(dt)
@@ -514,6 +510,17 @@ local function moveStep(dt)
                 if (Vector3.new(v.X, 0, v.Z) - want).Magnitude > 0.8 then
                     pcall(function() root.AssemblyLinearVelocity = Vector3.new(want.X, v.Y, want.Z) end)
                 end
+            end
+        end
+    end
+    if S.snapOn and not S.dashActive then
+        local cam = WS.CurrentCamera
+        if cam then
+            local l = cam.CFrame.LookVector
+            local flat = Vector3.new(l.X, 0, l.Z)
+            if flat.Magnitude > 0.05 then
+                local y = yawTo(flat.Unit)
+                pcall(function() root.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, y, 0) end)
             end
         end
     end
@@ -1026,9 +1033,9 @@ end
 --===================== ESP (подсветка сквозь стены) =====================
 local OBJ_KEYS = {
     pallet = { "pallet", "palet", "board", "доск" },
-    window = { "window", "окно", "vault", "glass", "pane", "sill", "подокон" },
+    window = { "window", "окн", "vault", "glass", "pane", "sill", "стекл" },
 }
-local ESP_CAP = { pallet = 40, window = 45 }
+local ESP_CAP = { pallet = 45, window = 45 }
 local function espFolder()
     local cam = WS.CurrentCamera
     local f = cam and cam:FindFirstChild("SleepESP")
@@ -1068,6 +1075,11 @@ local function espClear()
         for inst in pairs(map) do espRemove(inst, cat) end
     end
 end
+local function espClearCat(cat)
+    local map = S.espMap[cat]
+    if not map then return end
+    for inst in pairs(map) do espRemove(inst, cat) end
+end
 local function espRefreshColors()
     for cat, map in pairs(S.espMap) do
         for _, e in pairs(map) do
@@ -1085,6 +1097,16 @@ local function espPosOf(d)
     if d:IsA("BasePart") then return d.Position end
     local pp = d.PrimaryPart or d:FindFirstChildWhichIsA("BasePart", true)
     return pp and pp.Position or nil
+end
+local function espNameMatch(d, keys)
+    local nl = d.Name:lower()
+    for _, k in ipairs(keys) do if nl:find(k, 1, true) then return true end end
+    local par = d.Parent
+    if par and par ~= WS and par ~= game then
+        local pl = par.Name:lower()
+        for _, k in ipairs(keys) do if pl:find(k, 1, true) then return true end end
+    end
+    return false
 end
 local function espScan()
     if not S.espOn then return end
@@ -1113,15 +1135,9 @@ local function espScan()
                 if not S.espMap[cat][d] and (d:IsA("BasePart") or d:IsA("Model")) then
                     local kind = true
                     if d:IsA("Model") and d:FindFirstChildOfClass("Humanoid") then kind = false end
-                    if kind then
-                        local nl = d.Name:lower()
-                        for _, k in ipairs(keys) do
-                            if nl:find(k, 1, true) then
-                                local pos = espPosOf(d)
-                                if pos then table.insert(found, { part = d, dist = (pos - origin).Magnitude }) end
-                                break
-                            end
-                        end
+                    if kind and espNameMatch(d, keys) then
+                        local pos = espPosOf(d)
+                        if pos then table.insert(found, { part = d, dist = (pos - origin).Magnitude }) end
                     end
                     n = n + 1
                     if n > 14000 then break end
@@ -1147,6 +1163,14 @@ local function setEsp(on)
     S.espOn = on
     if on then espScan() else espClear() end
 end
+local function setEspCat(cat, on)
+    S.espCat[cat] = on
+    if not on then
+        espClearCat(cat)
+    elseif S.espOn then
+        espScan()
+    end
+end
 
 --===================== парри =====================
 local function findRemotes(keys, ttl)
@@ -1165,6 +1189,7 @@ local function findRemotes(keys, ttl)
 end
 local PARRY_REM = { "parry", "block", "guard", "counter", "deflect" }
 local PARRY_ATK = { "attack", "swing", "slash", "stab", "hit" }
+local RESPAWN_REM = { "respawn", "reset", "revive", "regenerate", "reload" }
 local function guiButtons(keys)
     local out = {}
     local pg = LP:FindFirstChild("PlayerGui")
@@ -1197,14 +1222,13 @@ local function fireRemotes(keys)
         end
     end
 end
-local function leftClick()
+local function rightClick()
     local cam = WS.CurrentCamera
     local vp = cam and cam.ViewportSize
     if not vp then return end
-    pcall(function()
-        VIM:SendMouseButtonEvent(vp.X / 2, vp.Y / 2, 0, true, game, 0)
-        VIM:SendMouseButtonEvent(vp.X / 2, vp.Y / 2, 0, false, game, 0)
-    end)
+    local x, y = math.floor(vp.X / 2), math.floor(vp.Y / 2)
+    pcall(function() VIM:SendMouseButtonEvent(x, y, 1, true, game, 0) end)
+    pcall(function() VIM:SendMouseButtonEvent(x, y, 1, false, game, 0) end)
 end
 function doParry()
     if os.clock() < S.parryCd then return end
@@ -1213,10 +1237,10 @@ function doParry()
     if not c then return end
     local tool = c:FindFirstChildWhichIsA("Tool")
     if tool then pcall(function() tool:Activate() end) end
+    rightClick()
     fireRemotes(PARRY_REM)
     if S.parryAggro then fireRemotes(PARRY_ATK) end
     for _, b in ipairs(guiButtons(PARRY_REM)) do clickBtn(b) end
-    leftClick()
 end
 task.spawn(function()
     while true do
@@ -1226,7 +1250,7 @@ task.spawn(function()
             local _, root = speedHum()
             if kr and root then
                 local d = (kr.Position - root.Position).Magnitude
-                if d <= S.parryRange and (S.parrySpam or d <= S.parryRange * 0.75) then pcall(doParry) end
+                if d <= S.parryRange and (S.parrySpam or d <= S.parryRange * 0.55) then pcall(doParry) end
             end
         end
     end
@@ -1243,7 +1267,7 @@ local function hookAnims(p)
             if not S.parryOn or p ~= killerPlr() then return end
             local nm = tostring(tr.Name or ""):lower()
             local id = tostring(tr.Animation and tr.Animation.AnimationId or ""):lower()
-            if nm:find("slash") or nm:find("attack") or nm:find("stab") or nm:find("swing") or nm:find("lunge") or nm:find("swipe")
+            if nm:find("slash") or nm:find("attack") or nm:find("stab") or nm:find("swing") or nm:find("lunge") or nm:find("swipe") or nm:find("swing")
                 or id:find("slash") or id:find("attack") or id:find("swing") then
                 task.delay(S.parryDelay, function() pcall(doParry) end)
             end
@@ -1253,74 +1277,17 @@ end
 for _, p in ipairs(Players:GetPlayers()) do if p ~= LP then hookAnims(p) end end
 track(Players.PlayerAdded:Connect(hookAnims))
 
---===================== вакуум =====================
-local VAC_KEYS = { "item", "tool", "pickup", "coin", "key", "medkit", "battery", "flash", "bandage", "scrap",
-    "loot", "crate", "box", "предмет", "аптеч", "ключ", "фонар" }
-local function vacMatch(d)
-    if not S.vacOnlyItems then return true end
-    local n = d.Name:lower()
-    for i = 1, #VAC_KEYS do if n:find(VAC_KEYS[i], 1, true) then return true end end
-    return false
-end
-local function vacScan()
-    table.clear(S.vacList)
-    local _, root = speedHum()
-    if not root then return end
-    local r = S.vacRadius
-    local own = LP.Character
-    local n = 0
-    for _, d in ipairs(WS:GetDescendants()) do
-        if d:IsA("BasePart") and not d.Anchored then
-            if not (own and d:IsDescendantOf(own)) then
-                local ok = (d.Position - root.Position).Magnitude <= r
-                if ok and d.Parent and d.Parent:IsA("Tool") then ok = true end
-                if ok and vacMatch(d) then
-                    table.insert(S.vacList, d)
-                    n = n + 1
-                    if n > 320 then break end
-                end
-            end
-        end
-    end
-end
-task.spawn(function()
-    while true do
-        local dt = task.wait()
-        if S.vacOn or S.vacBurst > 0 then
-            S.vacAcc = S.vacAcc + dt
-            if S.vacAcc >= 0.25 then S.vacAcc = 0 pcall(vacScan) end
-            local _, root = speedHum()
-            if root then
-                for i = 1, #S.vacList do
-                    local d = S.vacList[i]
-                    if d and d.Parent then
-                        local dir = root.Position - d.Position
-                        local dist = dir.Magnitude
-                        if dist > 2 then
-                            local power = math.min(S.vacPower, dist * 10)
-                            pcall(function()
-                                d.AssemblyLinearVelocity = dir.Unit * power + Vector3.new(0, 4, 0)
-                            end)
-                        end
-                    end
-                end
-            end
-        end
-        if S.vacBurst > 0 then S.vacBurst = S.vacBurst - dt end
-    end
-end)
-local function bindVac()
-    pcall(function() CAS:UnbindAction("SleepVac") end)
-    pcall(function()
-        CAS:BindActionAtPriority("SleepVac", function(_, state, input)
-            if state ~= Enum.UserInputState.Begin then return Enum.ContextActionResult.Pass end
-            if S.dashCapturing or UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
-            if input and input.KeyCode ~= S.vacKey then return Enum.ContextActionResult.Pass end
-            S.vacOn = not S.vacOn
-            status(S.vacOn and "вакуум вкл" or "вакуум выкл")
-            return Enum.ContextActionResult.Sink
-        end, false, Enum.ContextActionPriority.High.Value, S.vacKey)
+--===================== респавн (серверный) =====================
+local function doRespawn()
+    if os.clock() < (S.respCd or 0) then return end
+    S.respCd = os.clock() + 1.5
+    fireRemotes(RESPAWN_REM)
+    for _, b in ipairs(guiButtons(RESPAWN_REM)) do clickBtn(b) end
+    task.delay(0.4, function()
+        local hum = speedHum()
+        if hum and hum.Health > 0 then pcall(function() hum.Health = 0 end) end
     end)
+    status("респавн")
 end
 
 --===================== GUI утилиты =====================
@@ -1385,7 +1352,7 @@ local function row(text, default, cb, h)
     local btn = create("TextButton", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "" }, r)
     btn.MouseButton1Click:Connect(function()
         state = not state paint(state)
-        task.spawn(withSave(function() pcall(cb, state) end))
+        task.spawn(function() pcall(cb, state) end)
     end)
     btn.MouseButton1Down:Connect(function() ripple(r) tween(sc, { Scale = 0.98 }, 0.08) end)
     btn.MouseButton1Up:Connect(function() tween(sc, { Scale = 1.015 }, 0.15) end)
@@ -1399,7 +1366,7 @@ local function row(text, default, cb, h)
         tween(r, { BackgroundColor3 = ROW, BackgroundTransparency = 0.14 }, 0.14)
         tween(sc, { Scale = 1 }, 0.14)
     end)
-    return function(v) state = v paint(v) task.spawn(withSave(function() pcall(cb, v) end)) end
+    return function(v) state = v paint(v) task.spawn(function() pcall(cb, v) end) end
 end
 local function button(text, cb, hl)
     local r = create("Frame", { Size = UDim2.new(1, -2, 0, 27), BackgroundColor3 = ROW, BackgroundTransparency = 0.14,
@@ -1413,7 +1380,7 @@ local function button(text, cb, hl)
     btn.MouseButton1Click:Connect(function()
         tween(l, { TextColor3 = OKC }, 0.09)
         task.delay(0.22, function() tween(l, { TextColor3 = col }, 0.18) end)
-        task.spawn(withSave(function() pcall(cb) end))
+        task.spawn(function() pcall(cb) end)
     end)
     btn.MouseButton1Down:Connect(function() ripple(r) tween(sc, { Scale = 0.98 }, 0.08) end)
     btn.MouseButton1Up:Connect(function() tween(sc, { Scale = 1.015 }, 0.15) end)
@@ -1430,7 +1397,7 @@ local function chip(parent, text, cb)
     b.MouseButton1Click:Connect(function()
         tween(b, { BackgroundColor3 = ACCENT, TextColor3 = BG }, 0.09)
         task.delay(0.18, function() tween(b, { BackgroundColor3 = ROW, TextColor3 = TEXT }, 0.2) end)
-        task.spawn(withSave(function() pcall(cb) end))
+        task.spawn(function() pcall(cb) end)
     end)
     b.MouseButton1Down:Connect(function() tween(sc, { Scale = 0.95 }, 0.07) end)
     b.MouseButton1Up:Connect(function() tween(sc, { Scale = 1.04 }, 0.13) end)
@@ -1464,7 +1431,6 @@ local function slider(text, min, max, default, cb, step, fmt)
         BackgroundColor3 = WHITE, BorderSizePixel = 0 }, bar)
     corner(knob, 999)
     local drag = false
-    local wrapped = withSave(function(val) pcall(cb, val) end)
     local function setX(x)
         local rel = math.clamp((x - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X, 1), 0, 1)
         local raw = min + (max - min) * rel
@@ -1472,7 +1438,7 @@ local function slider(text, min, max, default, cb, step, fmt)
         v.Text = fmt and fmt(val) or tostring(val)
         fill.Size = UDim2.fromScale(rel, 1)
         knob.Position = UDim2.new(rel, -4, 0.5, -4)
-        wrapped(val)
+        pcall(cb, val)
     end
     track(bar.InputBegan:Connect(function(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
@@ -1730,7 +1696,6 @@ local function buildHud()
         if i.UserInputType == Enum.UserInputType.MouseButton1 and drag then
             drag = false
             S.hudPos = Vector2.new(S.hudFrame.Position.X.Offset, S.hudFrame.Position.Y.Offset)
-            pcall(queueSave)
         end
     end))
 end
@@ -1841,11 +1806,11 @@ local function build()
     end
 
     local foot = create("Frame", { Size = UDim2.new(1, -16, 0, 12), Position = UDim2.new(0, 8, 1, -16), BackgroundTransparency = 1, ZIndex = 8 }, shell)
-    S.statusLabel = create("TextLabel", { Size = UDim2.new(1, -200, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBold,
+    S.statusLabel = create("TextLabel", { Size = UDim2.new(1, -210, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBold,
         TextSize = 8, TextColor3 = ACCENT2, TextXAlignment = Enum.TextXAlignment.Left, TextTransparency = 1, Text = "" }, foot)
-    create("TextLabel", { Size = UDim2.fromOffset(196, 12), Position = UDim2.new(1, -196, 0, 0), BackgroundTransparency = 1,
+    create("TextLabel", { Size = UDim2.fromOffset(206, 12), Position = UDim2.new(1, -206, 0, 0), BackgroundTransparency = 1,
         Font = Enum.Font.GothamBold, TextSize = 8, TextColor3 = SUB, TextXAlignment = Enum.TextXAlignment.Right,
-        Text = "v" .. VERSION .. " · Z меню · Q дэш · V вакуум" }, foot)
+        Text = "v" .. VERSION .. " · Z меню · Q дэш · H респавн" }, foot)
 
     -- Внеш
     S.panel = S.pages.look
@@ -1868,10 +1833,10 @@ local function build()
     S.panel = S.pages.esp
     section("ПОДСВЕТКА СКВОЗЬ СТЕНЫ")
     row("ESP вкл", S.espOn, function(v) setEsp(v) status(v and "esp вкл" or "esp выкл") end)
-    row("Игроки", S.espCat.player, function(v) S.espCat.player = v setEsp(S.espOn) end, 28)
-    row("Убийца", S.espCat.killer, function(v) S.espCat.killer = v setEsp(S.espOn) end, 28)
-    row("Палеты", S.espCat.pallet, function(v) S.espCat.pallet = v setEsp(S.espOn) end, 28)
-    row("Окна", S.espCat.window, function(v) S.espCat.window = v setEsp(S.espOn) end, 28)
+    row("Игроки", S.espCat.player, function(v) setEspCat("player", v) end, 28)
+    row("Убийца", S.espCat.killer, function(v) setEspCat("killer", v) end, 28)
+    row("Палеты", S.espCat.pallet, function(v) setEspCat("pallet", v) end, 28)
+    row("Окна", S.espCat.window, function(v) setEspCat("window", v) end, 28)
     row("Обводка", S.espOutline, function(v) S.espOutline = v espRefreshColors() end, 28)
     slider("Заливка", 0.15, 1, S.espFill, function(v) S.espFill = v espRefreshColors() end, 0.05,
         function(v) return math.floor((1 - v) * 100) .. "%" end)
@@ -1892,19 +1857,20 @@ local function build()
 
     -- Движение
     S.panel = S.pages.move
-    section("ПОВОРОТЫ")
-    row("Убрать замедление в поворотах", CONFIG.turnFix, function(v) setTurnFix(v) status(v and "штраф поворота снят" or "штраф поворота обычный") end)
-    section("КРУТИЛКА")
-    row("Крутилка", S.spinOn, function(v) setSpin(v) status(v and "крутилка вкл" or "крутилка выкл") end)
-    slider("Градусов в секунду", 90, 2000, S.spinSpeed, function(v) S.spinSpeed = v end, 10)
     section("ДЭШ")
     row("Дэш", S.dashOn, function(v) S.dashOn = v S.dashActive = false bindDash() status(v and "дэш вкл" or "дэш выкл") end)
     slider("Дистанция", 6, 40, S.dashDist, function(v) S.dashDist = v end, 1)
     slider("Перезарядка", 0.2, 1.5, S.dashCool, function(v) S.dashCool = v end, 0.1, function(v) return string.format("%.1f", v) .. "с" end)
     local dkBtn = button("Клавиша дэша: " .. S.dashKey.Name, function()
         status("нажми клавишу")
-        captureKey(function(k) S.dashKey = k dkBtn.Text = "Клавиша дэша: " .. k.Name bindDash() pcall(queueSave) end)
+        captureKey(function(k) S.dashKey = k dkBtn.Text = "Клавиша дэша: " .. k.Name bindDash() end)
     end)
+    section("ПОВОРОТЫ")
+    row("Мгновенный доворот", S.snapOn, function(v) S.snapOn = v status(v and "доворот вкл" or "доворот выкл") end)
+    row("Убрать замедление в поворотах", CONFIG.turnFix, function(v) setTurnFix(v) status(v and "штраф поворота снят" or "штраф поворота обычный") end)
+    section("КРУТИЛКА")
+    row("Крутилка", S.spinOn, function(v) setSpin(v) status(v and "крутилка вкл" or "крутилка выкл") end)
+    slider("Градусов в секунду", 90, 2000, S.spinSpeed, function(v) S.spinSpeed = v end, 10)
 
     -- FOV
     S.panel = S.pages.fov
@@ -1920,24 +1886,8 @@ local function build()
         { "Сумерки", "dusk" }, { "Классика", "classic" }, { "Пасмурно", "overcast" }, { "Пустота", "void" },
         { "Инферно", "inferno" }, { "Лёд", "ice" }, { "Матрица", "matrix" }, { "Кровь", "blood" } }
     for _, sk in ipairs(SKY_LIST) do
-        chip(skyBox, sk[1], function() S.custom = false applySky(sk[2]) status("небо: " .. sk[1]) end)
+        chip(skyBox, sk[1], function() applySky(sk[2]) status("небо: " .. sk[1]) end)
     end
-    section("СВОЙ ПРЕСЕТ")
-    row("Ручная настройка", S.custom, function(v)
-        S.custom = v
-        if v and S.skyMode == "off" then applySky("night") end
-        pushSky()
-    end, 28)
-    slider("Время", 0, 24, S.skyClock, function(v) S.skyClock = v if S.custom then pushSky() end end, 0.1,
-        function(v) return string.format("%.1f", v) end)
-    slider("Туман (дальность)", 100, 6000, S.skyFog, function(v) S.skyFog = v if S.custom then pushSky() end end, 50)
-    slider("Звёзды", 0, 5000, S.skyStars, function(v) S.skyStars = v if S.custom then pushSky() end end, 50)
-    slider("Яркость", 0.2, 4, S.skyBrightness, function(v) S.skyBrightness = v if S.custom then pushSky() end end, 0.1,
-        function(v) return string.format("%.1f", v) end)
-    slider("Тон тумана R", 0, 255, S.skyTint.R * 255, function(v) S.skyTint = Color3.fromRGB(v, S.skyTint.G * 255, S.skyTint.B * 255) if S.custom then pushSky() end end, 1)
-    slider("Тон тумана G", 0, 255, S.skyTint.G * 255, function(v) S.skyTint = Color3.fromRGB(S.skyTint.R * 255, v, S.skyTint.B * 255) if S.custom then pushSky() end end, 1)
-    slider("Тон тумана B", 0, 255, S.skyTint.B * 255, function(v) S.skyTint = Color3.fromRGB(S.skyTint.R * 255, S.skyTint.G * 255, v) if S.custom then pushSky() end end, 1)
-    slider("Свет окружения", 0, 255, S.skyAmbient.R * 255, function(v) S.skyAmbient = Color3.fromRGB(v, v, v) if S.custom then pushSky() end end, 1)
     section("FULLBRIGHT")
     row("Fullbright", S.fbOn, function(v) setFullbright(v) status(v and "fullbright вкл" or "fullbright выкл") end)
 
@@ -1968,19 +1918,6 @@ local function build()
     slider("Перезарядка", 0.1, 1, S.parryCool, function(v) S.parryCool = v end, 0.05,
         function(v) return string.format("%.2f", v) .. "с" end)
     button("Парри сейчас", function() doParry() status("парри") end, true)
-
-    -- Вакуум
-    S.panel = S.pages.vac
-    section("ВАКУУМ")
-    row("Вакуум (V)", S.vacOn, function(v) S.vacOn = v status(v and "вакуум вкл" or "вакуум выкл") end)
-    row("Только предметы", S.vacOnlyItems, function(v) S.vacOnlyItems = v table.clear(S.vacList) end, 28)
-    slider("Радиус", 6, 40, S.vacRadius, function(v) S.vacRadius = v end, 1)
-    slider("Сила", 10, 120, S.vacPower, function(v) S.vacPower = v end, 5)
-    local vkBtn = button("Клавиша: " .. S.vacKey.Name, function()
-        status("нажми клавишу")
-        captureKey(function(k) S.vacKey = k vkBtn.Text = "Клавиша: " .. k.Name bindVac() pcall(queueSave) end)
-    end)
-    button("Стянуть сейчас", function() S.vacBurst = 1.5 status("рывок вакуума") end, true)
 
     -- Сапёр
     S.panel = S.pages.mines
@@ -2040,23 +1977,10 @@ local function build()
 
     -- Прочее
     S.panel = S.pages.misc
+    section("СЕРВЕР")
+    button("Респавн (H)", function() doRespawn() end, true)
     section("HUD")
     row("FPS / пинг", S.hudOn, function(v) setHud(v) end)
-    section("ЗАЩИТА")
-    row("Иммунитет к урону", S.protectParts, function(v)
-        S.protectParts = v
-        for _, d in ipairs(WS:GetDescendants()) do
-            if d:IsA("BasePart") and isHazName(d.Name) then protectPart(d, v) end
-        end
-        status(v and "иммунитет вкл" or "иммунитет выкл")
-    end)
-    row("Держать здоровье", S.godHealth, function(v)
-        S.godHealth = v
-        if v then
-            local hum = speedHum() if hum then pcall(function() hum.Health = hum.MaxHealth end) end
-        end
-        status(v and "здоровье зафиксировано" or "здоровье свободно")
-    end, 28)
     section("СОХРАНЕНИЕ")
     button("Сохранить настройки", function()
         if saveNow() then status("сохранено") else status("файлы недоступны", WARN) end
@@ -2088,8 +2012,7 @@ local function build()
         for _, n in ipairs({ "SleepEnforce", "SleepMove", "SleepDash", "SleepCap", "SleepFov" }) do
             pcall(function() RunS:UnbindFromRenderStep(n) end)
         end
-        for _, n in ipairs({ "SleepMenu", "SleepDash", "SleepVac" }) do pcall(function() CAS:UnbindAction(n) end) end
-        pcall(saveNow)
+        for _, n in ipairs({ "SleepMenu", "SleepDash", "SleepRespawn" }) do pcall(function() CAS:UnbindAction(n) end) end
         pcall(espClear)
         if S.ourSky then pcall(function() S.ourSky:Destroy() end) end
         if S.partsFolder then for _, o in ipairs(S.partsFolder:GetChildren()) do pcall(function() o:Destroy() end) end end
@@ -2109,7 +2032,12 @@ pcall(function()
         setOpen() return Enum.ContextActionResult.Sink
     end, false, Enum.ContextActionPriority.High.Value, Enum.KeyCode.Z)
 end)
-bindVac()
+pcall(function()
+    CAS:BindActionAtPriority("SleepRespawn", function(_, state)
+        if state ~= Enum.UserInputState.Begin or UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
+        doRespawn() return Enum.ContextActionResult.Sink
+    end, false, Enum.ContextActionPriority.High.Value, Enum.KeyCode.H)
+end)
 
 --===================== применение сохранения =====================
 if S.cfg then
@@ -2117,7 +2045,6 @@ if S.cfg then
         local c = S.cfg
         pcall(function()
             if type(c.dashKey) == "string" and Enum.KeyCode[c.dashKey] then S.dashKey = Enum.KeyCode[c.dashKey] end
-            if type(c.vacKey) == "string" and Enum.KeyCode[c.vacKey] then S.vacKey = Enum.KeyCode[c.vacKey] bindVac() end
             if type(c.dashDist) == "number" then S.dashDist = c.dashDist end
             if type(c.dashCool) == "number" then S.dashCool = c.dashCool end
             if type(c.spinSpeed) == "number" then S.spinSpeed = c.spinSpeed end
@@ -2125,10 +2052,8 @@ if S.cfg then
             if type(c.espOutline) == "boolean" then S.espOutline = c.espOutline end
             if type(c.fov) == "number" then S.fovOffset = c.fov end
             if type(c.cap) == "number" then setCap(c.cap) end
-            if type(c.vacRadius) == "number" then S.vacRadius = c.vacRadius end
-            if type(c.vacPower) == "number" then S.vacPower = c.vacPower end
-            if type(c.vacOnly) == "boolean" then S.vacOnlyItems = c.vacOnly end
             if c.parryAggro == false then S.parryAggro = false end
+            if c.snapOn then S.snapOn = true end
             if type(c.hudX) == "number" and type(c.hudY) == "number" then
                 S.hudPos = Vector2.new(c.hudX, c.hudY)
                 if S.hudFrame then S.hudFrame.Position = UDim2.fromOffset(c.hudX, c.hudY) end
@@ -2141,7 +2066,6 @@ if S.cfg then
             if c.hudOn then setHud(true) end
             if c.spinOn then setSpin(true) end
             if c.dashOn then S.dashOn = true bindDash() end
-            if c.vacOn then S.vacOn = true end
             if c.espOn then setEsp(true) end
             if c.boost then S.boost = true syncFps() end
             if c.fb then setFullbright(true) end
