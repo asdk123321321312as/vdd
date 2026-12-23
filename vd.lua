@@ -1,6 +1,9 @@
+--[[  Sleepscript VD  ·  v1.9.4  ·  single file
+  Z — меню      Q — дэш      V — вакуум
+  Палитра: белый / голубой.  Всё в одном файле.
+]]
 
-
-local VERSION = "1.9.3"
+local VERSION = "1.9.4"
 
 --===================== фатал =====================
 local function showFatal(msg)
@@ -95,7 +98,7 @@ local CONFIG = { korbloxRight = false, headless = false, force = true, turnFix =
 
 local S = {
     gui = nil, shell = nil, shellScale = nil, open = false, pages = {}, tabBtns = {}, activeTab = nil,
-    panel = nil, categoryLabel = nil, statusLabel = nil, statusToken = 0, mouseSaved = nil,
+    panel = nil, categoryLabel = nil, statusLabel = nil, statusToken = 0,
 
     hidingNow = false, origT = "SleepOrigT", partsFolder = nil, touchAttr = "SleepOrigTouch",
 
@@ -105,10 +108,10 @@ local S = {
     dashActive = false, dashT = 0, dashDur = 0.14, dashSpeed = 0, dashLeft = 0, dashDir = nil,
     dashCapturing = false,
 
-    spinOn = false, spinSpeed = 720, autoRotSaved = nil, lastHp = nil,
+    spinOn = false, spinSpeed = 720, autoRotSaved = nil, spinCF = nil, lastHp = nil,
 
     vacOn = false, vacOnlyItems = true, vacRadius = 18, vacPower = 60, vacKey = Enum.KeyCode.V,
-    vacList = {}, vacBurst = 0, vacAcc = 0, vacAt = 0,
+    vacList = {}, vacBurst = 0, vacAcc = 0,
 
     espOn = false, espCat = { player = true, killer = true, pallet = true, window = true },
     espColor = { player = CYCLE[1], killer = CYCLE[4], pallet = CYCLE[6], window = CYCLE[2] },
@@ -131,7 +134,6 @@ local S = {
 
     msCells = {}, msGen = false, msOver = nil, msFlags = 0, msInfo = nil, msBoard = nil,
 
-    camOn = false, camYaw = 0, camPitch = -0.18, camDist = 13, camSens = 0.0022,
     fovOffset = 0, fovBase = nil, fovWritten = nil,
 
     scanCache = {}, scanAt = 0, tmpList = {}, tmpSeen = {},
@@ -164,7 +166,7 @@ local HAZ = { "kill", "damage", "dmg", "hurt", "lava", "spike", "saw", "trap", "
 
 local TABS = {
     { id = "look", label = "Внеш" }, { id = "esp", label = "ESP" }, { id = "move", label = "Движ" },
-    { id = "cam", label = "Кам" }, { id = "sky", label = "Небо" }, { id = "fps", label = "FPS" },
+    { id = "fov", label = "FOV" }, { id = "sky", label = "Небо" }, { id = "fps", label = "FPS" },
     { id = "parry", label = "Парри" }, { id = "vac", label = "Вакуум" }, { id = "mines", label = "Сапёр" },
     { id = "misc", label = "Проч" },
 }
@@ -177,10 +179,10 @@ local function saveNow()
     local c = {
         headless = CONFIG.headless, korblox = CONFIG.korbloxRight, force = CONFIG.force, turnFix = CONFIG.turnFix,
         dashOn = S.dashOn, dashKey = S.dashKey.Name, dashDist = S.dashDist, dashCool = S.dashCool,
-        spinOn = S.spinOn, spinSpeed = S.spinSpeed, camDist = S.camDist, camSens = S.camSens * 1000,
+        spinOn = S.spinOn, spinSpeed = S.spinSpeed,
         espOn = S.espOn, espFill = S.espFill, espOutline = S.espOutline,
         sky = S.skyMode, boost = S.boost, shadowsOff = S.shadowsOff, fxOff = S.fxOff,
-        partsOff = S.partsOff, texOff = S.texOff, cap = S.cap, fov = S.fovOffset, third = S.camOn,
+        partsOff = S.partsOff, texOff = S.texOff, cap = S.cap, fov = S.fovOffset,
         hudOn = S.hudOn, hudX = S.hudPos and S.hudPos.X or nil, hudY = S.hudPos and S.hudPos.Y or nil,
         protect = S.protectParts, godHealth = S.godHealth, fb = S.fbOn,
         parryOn = S.parryOn, parryAggro = S.parryAggro,
@@ -461,6 +463,41 @@ local function setTurnFix(on)
         S.baseSpeed = nil
     end
 end
+
+-- крутилка через AlignOrientation: держит вращение независимо от движения, позицию не трогает
+local function clearSpin(root)
+    if not root then return end
+    local al = root:FindFirstChild("SleepSpinAlign")
+    if al then pcall(function() al:Destroy() end) end
+    local att = root:FindFirstChild("SleepSpinAtt")
+    if att then pcall(function() att:Destroy() end) end
+end
+local function buildSpin(root)
+    if not root or root:FindFirstChild("SleepSpinAlign") then return end
+    local att = Instance.new("Attachment")
+    att.Name = "SleepSpinAtt"
+    att.Parent = root
+    local al = Instance.new("AlignOrientation")
+    al.Name = "SleepSpinAlign"
+    al.Mode = Enum.OrientationAlignmentMode.OneAttachment
+    al.Attachment0 = att
+    al.RigidityEnabled = true
+    al.Parent = root
+    S.spinCF = root.CFrame
+end
+local function setSpin(on)
+    S.spinOn = on
+    local hum, root = speedHum()
+    if on then
+        if hum then S.autoRotSaved = hum.AutoRotate pcall(function() hum.AutoRotate = false end) end
+        if root then pcall(buildSpin, root) end
+    else
+        if root then pcall(clearSpin, root) end
+        if hum and S.autoRotSaved ~= nil then pcall(function() hum.AutoRotate = S.autoRotSaved end) end
+        S.autoRotSaved, S.spinCF = nil, nil
+    end
+end
+
 local function moveStep(dt)
     local hum, root = speedHum()
     if not hum then return end
@@ -480,10 +517,14 @@ local function moveStep(dt)
             end
         end
     end
-    -- крутилка: доворот от текущего CFrame, позиция не сбрасывается, движение сохраняется
-    if S.spinOn and not S.dashActive then
-        local d = math.rad(S.spinSpeed) * dt
-        if d ~= 0 then pcall(function() root.CFrame = root.CFrame * CFrame.Angles(0, d, 0) end) end
+    if S.spinOn then
+        local al = root:FindFirstChild("SleepSpinAlign")
+        if not al then
+            pcall(buildSpin, root)
+        else
+            S.spinCF = (S.spinCF or root.CFrame) * CFrame.Angles(0, math.rad(S.spinSpeed) * dt, 0)
+            pcall(function() al.CFrame = S.spinCF end)
+        end
     end
 end
 if not pcall(function() RunS:BindToRenderStep("SleepMove", Enum.RenderPriority.Last.Value - 3, moveStep) end) then
@@ -491,7 +532,6 @@ if not pcall(function() RunS:BindToRenderStep("SleepMove", Enum.RenderPriority.L
 end
 
 --===================== дэш =====================
--- направление строго от камеры: MoveDirection в этой игре приходит инвертированным
 local function dashDir()
     local cam = WS.CurrentCamera
     if not cam then return nil end
@@ -516,8 +556,7 @@ local function dashStep(dt)
     local step = math.min(S.dashLeft, S.dashSpeed * dt)
     S.dashLeft = S.dashLeft - step
     pcall(function()
-        local pos = root.Position + S.dashDir * step
-        root.CFrame = CFrame.lookAt(pos, pos + S.dashDir)
+        root.CFrame = CFrame.new(root.Position + S.dashDir * step) * (root.CFrame - root.CFrame.Position)
         local v = root.AssemblyLinearVelocity
         root.AssemblyLinearVelocity = Vector3.new(0, v.Y, 0)
     end)
@@ -620,64 +659,6 @@ end
 if not pcall(function() RunS:BindToRenderStep("SleepFov", Enum.RenderPriority.Camera.Value + 2, fovStep) end) then
     track(RunS.RenderStepped:Connect(fovStep))
 end
-
---===================== камера (своя орбита) =====================
-local function camTarget()
-    local hum, root = speedHum()
-    if not root then return nil end
-    return root.Position + Vector3.new(0, 2.2, 0)
-end
-local function camStep()
-    if not S.camOn then return end
-    local cam = WS.CurrentCamera
-    local tgt = camTarget()
-    if not cam or not tgt then return end
-    if cam.CameraType ~= Enum.CameraType.Scriptable then cam.CameraType = Enum.CameraType.Scriptable end
-    local rot = CFrame.Angles(0, S.camYaw, 0) * CFrame.Angles(S.camPitch, 0, 0)
-    local offset = rot * Vector3.new(0, 0, S.camDist)
-    local want = tgt + offset
-    local params = RaycastParams.new()
-    params.FilterType = Enum.RaycastFilterType.Exclude
-    local c = LP.Character
-    params.FilterDescendantsInstances = c and { c } or {}
-    local hit = WS:Raycast(tgt, offset, params)
-    if hit then want = hit.Position + hit.Normal * 0.4 end
-    cam.CFrame = CFrame.lookAt(want, tgt)
-end
-if not pcall(function() RunS:BindToRenderStep("SleepCam", Enum.RenderPriority.Camera.Value + 1, camStep) end) then
-    track(RunS.RenderStepped:Connect(camStep))
-end
-local function setCam(on)
-    if on == S.camOn then return end
-    S.camOn = on
-    local cam = WS.CurrentCamera
-    if on then
-        local root = select(2, speedHum())
-        if cam and root then
-            S.camPitch = -0.18
-            local look = cam.CFrame.LookVector
-            S.camYaw = math.atan2(-look.X, -look.Z)
-        end
-        if cam then cam.CameraType = Enum.CameraType.Scriptable end
-        pcall(function() LP.CameraMode = Enum.CameraMode.Classic end)
-        pcall(function() UIS.MouseBehavior = Enum.MouseBehavior.Default end)
-    else
-        if cam then
-            cam.CameraType = Enum.CameraType.Custom
-            local hum = speedHum()
-            if hum then pcall(function() cam.CameraSubject = hum end) end
-        end
-    end
-end
-track(UIS.InputChanged:Connect(function(i)
-    if not S.camOn or S.open then return end
-    if i.UserInputType == Enum.UserInputType.MouseMovement then
-        S.camYaw = S.camYaw - i.Delta.X * S.camSens
-        S.camPitch = math.clamp(S.camPitch - i.Delta.Y * S.camSens, -1.2, 1.2)
-    elseif i.UserInputType == Enum.UserInputType.MouseWheel then
-        S.camDist = math.clamp(S.camDist - i.Position.Z * 2, 4, 32)
-    end
-end))
 
 --===================== небо / fullbright =====================
 local NIGHT = { Bk = "rbxassetid://159454299", Dn = "rbxassetid://159454296", Ft = "rbxassetid://159454293",
@@ -973,7 +954,10 @@ local function watchChar(char)
     local hum = char:FindFirstChildOfClass("Humanoid")
     if hum then
         if CONFIG.turnFix then S.baseSpeed = hum.WalkSpeed watchSpeed(hum) end
-        if S.spinOn then pcall(function() hum.AutoRotate = false end) end
+        if S.spinOn then
+            pcall(function() hum.AutoRotate = false end)
+            if hum.RootPart then pcall(buildSpin, hum.RootPart) end
+        end
         S.lastHp = hum.Health
         track(hum:GetPropertyChangedSignal("Health"):Connect(function()
             local hp = hum.Health
@@ -1041,10 +1025,10 @@ end
 
 --===================== ESP (подсветка сквозь стены) =====================
 local OBJ_KEYS = {
-    pallet = { "pallet", "palet", "board" },
-    window = { "window", "окно", "vault" },
+    pallet = { "pallet", "palet", "board", "доск" },
+    window = { "window", "окно", "vault", "glass", "pane", "sill", "подокон" },
 }
-local ESP_CAP = { pallet = 40, window = 26 }
+local ESP_CAP = { pallet = 40, window = 45 }
 local function espFolder()
     local cam = WS.CurrentCamera
     local f = cam and cam:FindFirstChild("SleepESP")
@@ -1068,7 +1052,8 @@ end
 local function espAdd(inst, cat)
     local map = S.espMap[cat]
     if not map or map[inst] then return end
-    if inst:IsDescendantOf(LP.Character or LP) then return end
+    local own = LP.Character
+    if own and inst:IsDescendantOf(own) then return end
     map[inst] = { hl = espMake(inst, cat) }
 end
 local function espRemove(inst, cat)
@@ -1096,6 +1081,11 @@ local function espRefreshColors()
         end
     end
 end
+local function espPosOf(d)
+    if d:IsA("BasePart") then return d.Position end
+    local pp = d.PrimaryPart or d:FindFirstChildWhichIsA("BasePart", true)
+    return pp and pp.Position or nil
+end
 local function espScan()
     if not S.espOn then return end
     local killer = killerPlr()
@@ -1120,16 +1110,21 @@ local function espScan()
             local found = {}
             local n = 0
             for _, d in ipairs(WS:GetDescendants()) do
-                if d:IsA("BasePart") and not S.espMap[cat][d] then
-                    local nl = d.Name:lower()
-                    for _, k in ipairs(keys) do
-                        if nl:find(k, 1, true) then
-                            table.insert(found, { part = d, dist = (d.Position - origin).Magnitude })
-                            break
+                if not S.espMap[cat][d] and (d:IsA("BasePart") or d:IsA("Model")) then
+                    local kind = true
+                    if d:IsA("Model") and d:FindFirstChildOfClass("Humanoid") then kind = false end
+                    if kind then
+                        local nl = d.Name:lower()
+                        for _, k in ipairs(keys) do
+                            if nl:find(k, 1, true) then
+                                local pos = espPosOf(d)
+                                if pos then table.insert(found, { part = d, dist = (pos - origin).Magnitude }) end
+                                break
+                            end
                         end
                     end
                     n = n + 1
-                    if n > 9000 then break end
+                    if n > 14000 then break end
                 end
             end
             table.sort(found, function(a, b) return a.dist < b.dist end)
@@ -1524,6 +1519,10 @@ local function msInfo()
     elseif S.msOver == "lose" then S.msInfo.Text = "мина"
     else S.msInfo.Text = "мин: " .. (MS_MINES - S.msFlags) end
 end
+local function msPaintIdle(c)
+    c.btn.BackgroundColor3 = ROW
+    c.btn.BackgroundTransparency = 0.05
+end
 local function msReset()
     S.msGen, S.msOver, S.msFlags = false, nil, 0
     for y = 1, MS_ROWS do
@@ -1532,9 +1531,9 @@ local function msReset()
             for x = 1, MS_COLS do
                 local c = rowc[x]
                 c.mine, c.num, c.revealed, c.flagged = false, 0, false, false
-                c.btn.BackgroundColor3 = ROW
                 c.btn.Text = ""
                 c.btn.TextColor3 = TEXT
+                msPaintIdle(c)
                 c.dot.Visible = false
             end
         end
@@ -1592,11 +1591,14 @@ local function msLose()
         for x = 1, MS_COLS do
             local c = S.msCells[y][x]
             if c.mine and not c.flagged then
+                c.revealed = true
                 c.btn.BackgroundColor3 = Color3.fromRGB(58, 26, 32)
+                c.btn.BackgroundTransparency = 0
                 c.btn.Text = "*"
                 c.btn.TextColor3 = BAD
             elseif c.flagged and not c.mine then
                 c.btn.BackgroundColor3 = Color3.fromRGB(42, 34, 24)
+                c.btn.BackgroundTransparency = 0
             end
         end
     end
@@ -1608,6 +1610,7 @@ local function msReveal(c)
     if c.mine then
         c.revealed = true
         c.btn.BackgroundColor3 = BAD
+        c.btn.BackgroundTransparency = 0
         c.btn.Text = ""
         msLose()
         return
@@ -1618,6 +1621,7 @@ local function msReveal(c)
         if not cur.revealed and not cur.flagged then
             cur.revealed = true
             cur.btn.BackgroundColor3 = BG
+            cur.btn.BackgroundTransparency = 0
             if cur.num > 0 then
                 cur.btn.Text = tostring(cur.num)
                 cur.btn.TextColor3 = MS_NUM[cur.num]
@@ -1643,8 +1647,6 @@ local function setOpen(force)
     if not S.shell then return end
     S.open = force ~= nil and force or not S.open
     if S.open then
-        if S.mouseSaved == nil then S.mouseSaved = UIS.MouseIconEnabled end
-        pcall(function() UIS.MouseIconEnabled = true end)
         S.shell.Visible = true
         S.shellScale.Scale = 0.9
         tween(S.shellScale, { Scale = 1 }, 0.32, Enum.EasingStyle.Back)
@@ -1652,7 +1654,6 @@ local function setOpen(force)
         tween(S.shellScale, { Scale = 0.94 }, 0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
         task.delay(0.16, function()
             if not S.open and S.shell then S.shell.Visible = false end
-            if S.mouseSaved ~= nil then pcall(function() UIS.MouseIconEnabled = S.mouseSaved end) S.mouseSaved = nil end
         end)
     end
 end
@@ -1844,7 +1845,7 @@ local function build()
         TextSize = 8, TextColor3 = ACCENT2, TextXAlignment = Enum.TextXAlignment.Left, TextTransparency = 1, Text = "" }, foot)
     create("TextLabel", { Size = UDim2.fromOffset(196, 12), Position = UDim2.new(1, -196, 0, 0), BackgroundTransparency = 1,
         Font = Enum.Font.GothamBold, TextSize = 8, TextColor3 = SUB, TextXAlignment = Enum.TextXAlignment.Right,
-        Text = "v" .. VERSION .. " · Z меню · X кам · Q дэш · V вакуум" }, foot)
+        Text = "v" .. VERSION .. " · Z меню · Q дэш · V вакуум" }, foot)
 
     -- Внеш
     S.panel = S.pages.look
@@ -1894,18 +1895,7 @@ local function build()
     section("ПОВОРОТЫ")
     row("Убрать замедление в поворотах", CONFIG.turnFix, function(v) setTurnFix(v) status(v and "штраф поворота снят" or "штраф поворота обычный") end)
     section("КРУТИЛКА")
-    row("Крутилка", S.spinOn, function(v)
-        S.spinOn = v
-        local hum = speedHum()
-        if v then
-            if hum then S.autoRotSaved = hum.AutoRotate pcall(function() hum.AutoRotate = false end) end
-            status("крутилка вкл")
-        else
-            if hum and S.autoRotSaved ~= nil then pcall(function() hum.AutoRotate = S.autoRotSaved end) end
-            S.autoRotSaved = nil
-            status("крутилка выкл")
-        end
-    end)
+    row("Крутилка", S.spinOn, function(v) setSpin(v) status(v and "крутилка вкл" or "крутилка выкл") end)
     slider("Градусов в секунду", 90, 2000, S.spinSpeed, function(v) S.spinSpeed = v end, 10)
     section("ДЭШ")
     row("Дэш", S.dashOn, function(v) S.dashOn = v S.dashActive = false bindDash() status(v and "дэш вкл" or "дэш выкл") end)
@@ -1916,15 +1906,11 @@ local function build()
         captureKey(function(k) S.dashKey = k dkBtn.Text = "Клавиша дэша: " .. k.Name bindDash() pcall(queueSave) end)
     end)
 
-    -- Камера
-    S.panel = S.pages.cam
-    section("КАМЕРА")
+    -- FOV
+    S.panel = S.pages.fov
+    section("ПОЛЕ ЗРЕНИЯ")
     slider("FOV (смещение)", -30, 40, S.fovOffset, function(v) S.fovOffset = v end, 1,
         function(v) return (v > 0 and "+" or "") .. v end)
-    row("Третье лицо (X)", S.camOn, function(v) setCam(v) status(v and "третье лицо" or "обычная камера") end)
-    slider("Дистанция камеры", 4, 32, S.camDist, function(v) S.camDist = v end, 1)
-    slider("Чувствительность", 0.5, 5, S.camSens * 1000, function(v) S.camSens = v / 1000 end, 0.1,
-        function(v) return string.format("%.1f", v) end)
 
     -- Небо
     S.panel = S.pages.sky
@@ -2023,7 +2009,8 @@ local function build()
         S.msCells[y] = {}
         for x = 1, MS_COLS do
             local b = create("TextButton", { BackgroundColor3 = ROW, BackgroundTransparency = 0.05, BorderSizePixel = 0,
-                AutoButtonColor = false, Font = Enum.Font.GothamBlack, TextSize = 13, Text = "", TextColor3 = TEXT, ZIndex = 8 }, S.msBoard)
+                AutoButtonColor = false, Active = true, Font = Enum.Font.GothamBlack, TextSize = 13, Text = "",
+                TextColor3 = TEXT, ZIndex = 8 }, S.msBoard)
             corner(b, 5)
             local d = create("Frame", { Size = UDim2.fromScale(0.34, 0.34), Position = UDim2.fromScale(0.5, 0.5),
                 AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = BAD, BorderSizePixel = 0, Visible = false, ZIndex = 9 }, b)
@@ -2039,10 +2026,13 @@ local function build()
                 end
             end)
             b.MouseEnter:Connect(function()
-                if not c.revealed then tween(b, { BackgroundColor3 = ROW:Lerp(WHITE, 0.12) }, 0.1) end
+                if not c.revealed and not S.msOver then
+                    b.BackgroundColor3 = ROW:Lerp(WHITE, 0.12)
+                    b.BackgroundTransparency = 0
+                end
             end)
             b.MouseLeave:Connect(function()
-                if not c.revealed then tween(b, { BackgroundColor3 = ROW }, 0.12) end
+                if not c.revealed and not S.msOver then msPaintIdle(c) end
             end)
         end
     end
@@ -2095,10 +2085,10 @@ local function build()
     end))
 
     S.gui.Destroying:Connect(function()
-        for _, n in ipairs({ "SleepEnforce", "SleepMove", "SleepDash", "SleepCap", "SleepCam", "SleepFov" }) do
+        for _, n in ipairs({ "SleepEnforce", "SleepMove", "SleepDash", "SleepCap", "SleepFov" }) do
             pcall(function() RunS:UnbindFromRenderStep(n) end)
         end
-        for _, n in ipairs({ "SleepMenu", "SleepThird", "SleepDash", "SleepVac" }) do pcall(function() CAS:UnbindAction(n) end) end
+        for _, n in ipairs({ "SleepMenu", "SleepDash", "SleepVac" }) do pcall(function() CAS:UnbindAction(n) end) end
         pcall(saveNow)
         pcall(espClear)
         if S.ourSky then pcall(function() S.ourSky:Destroy() end) end
@@ -2119,12 +2109,6 @@ pcall(function()
         setOpen() return Enum.ContextActionResult.Sink
     end, false, Enum.ContextActionPriority.High.Value, Enum.KeyCode.Z)
 end)
-pcall(function()
-    CAS:BindActionAtPriority("SleepThird", function(_, state)
-        if state ~= Enum.UserInputState.Begin or UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
-        setCam(not S.camOn) return Enum.ContextActionResult.Sink
-    end, false, Enum.ContextActionPriority.High.Value, Enum.KeyCode.X)
-end)
 bindVac()
 
 --===================== применение сохранения =====================
@@ -2137,8 +2121,6 @@ if S.cfg then
             if type(c.dashDist) == "number" then S.dashDist = c.dashDist end
             if type(c.dashCool) == "number" then S.dashCool = c.dashCool end
             if type(c.spinSpeed) == "number" then S.spinSpeed = c.spinSpeed end
-            if type(c.camDist) == "number" then S.camDist = c.camDist end
-            if type(c.camSens) == "number" then S.camSens = c.camSens / 1000 end
             if type(c.espFill) == "number" then S.espFill = c.espFill end
             if type(c.espOutline) == "boolean" then S.espOutline = c.espOutline end
             if type(c.fov) == "number" then S.fovOffset = c.fov end
@@ -2157,12 +2139,7 @@ if S.cfg then
             if c.protect then S.protectParts = true end
             if c.godHealth then S.godHealth = true end
             if c.hudOn then setHud(true) end
-            if c.third then setCam(true) end
-            if c.spinOn then
-                S.spinOn = true
-                local hum = speedHum()
-                if hum then S.autoRotSaved = hum.AutoRotate pcall(function() hum.AutoRotate = false end) end
-            end
+            if c.spinOn then setSpin(true) end
             if c.dashOn then S.dashOn = true bindDash() end
             if c.vacOn then S.vacOn = true end
             if c.espOn then setEsp(true) end
