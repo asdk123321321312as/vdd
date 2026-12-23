@@ -1,9 +1,9 @@
---[[  Sleepscript VD  ·  v1.9.5  ·  single file
-  Z — меню      Q — дэш      H — респавн
+--[[  Sleepscript VD  ·  v1.9.6  ·  single file
+  Z — меню      Q — дэш      H — респавн      F — снятие с крюка
   Палитра: белый / голубой.  Всё в одном файле.
 ]]
 
-local VERSION = "1.9.5"
+local VERSION = "1.9.6"
 
 --===================== фатал =====================
 local function showFatal(msg)
@@ -116,7 +116,7 @@ local S = {
     espFill = 0.45, espOutline = true, espMap = { player = {}, killer = {}, pallet = {}, window = {} },
     espLast = 0, espScan = 0,
 
-    skyMode = "off", skyStars = 0, skyFog = 600, skyClock = 1, skyTint = Color3.fromRGB(0, 0, 0),
+    skyMode = "off", skyStars = 0, skyFog = 600, skyFogStart = 0, skyClock = 1, skyTint = Color3.fromRGB(0, 0, 0),
     skyAmbient = Color3.fromRGB(0, 0, 0), skyOutdoor = Color3.fromRGB(0, 0, 0), skyBrightness = 1,
     skySaved = nil, ourSky = nil, fbOn = false, fbSaved = nil,
 
@@ -127,10 +127,17 @@ local S = {
     parryOn = false, parryRange = 14, parryDelay = 0.08, parryCool = 0.35, parryCd = 0, parrySpam = false,
     parryAggro = true,
 
+    hookOn = true, hookAuto = true, hookActive = false, hookKey = Enum.KeyCode.F,
+
+    respawning = false, respCd = 0,
+
     hudOn = false, hudFrame = nil, hudFps = nil, hudPing = nil, hudPos = nil,
     protectParts = false, godHealth = false, healthGuard = false,
 
     msCells = {}, msGen = false, msOver = nil, msFlags = 0, msInfo = nil, msBoard = nil,
+
+    pgOn = false, pgOver = false, pgBall = nil, pgVel = nil, pgPY = 0.5, pgEY = 0.5, pgPS = 0, pgES = 0,
+    pgBoard = nil, pgBallF = nil, pgPF = nil, pgEF = nil, pgScore = nil,
 
     fovOffset = 0, fovBase = nil, fovWritten = nil,
 
@@ -144,7 +151,7 @@ S.charMode = setmetatable({}, { __mode = "k" })
 S.cmTries = setmetatable({}, { __mode = "k" })
 S.savedCharMesh = setmetatable({}, { __mode = "k" })
 
---===================== общие хелперы (объявлены заранее) =====================
+--===================== общие хелперы =====================
 local function tween(o, props, t, style, dir)
     TweenS:Create(o, TweenInfo.new(t or 0.16, style or Enum.EasingStyle.Quart, dir or Enum.EasingDirection.Out), props):Play()
 end
@@ -158,6 +165,7 @@ local function status(text, color)
     task.delay(1.8, function() if S.statusToken == token then tween(S.statusLabel, { TextTransparency = 1 }, 0.4) end end)
 end
 local doParry = function() end
+local startUnhook = function() end
 
 local HAZ = { "kill", "damage", "dmg", "hurt", "lava", "spike", "saw", "trap", "hazard", "death", "die",
     "void", "poison", "acid", "burn", "crush", "checkpoint", "respawn", "reset", "teleport", "killbrick" }
@@ -165,7 +173,8 @@ local HAZ = { "kill", "damage", "dmg", "hurt", "lava", "spike", "saw", "trap", "
 local TABS = {
     { id = "look", label = "Внеш" }, { id = "esp", label = "ESP" }, { id = "move", label = "Движ" },
     { id = "fov", label = "FOV" }, { id = "sky", label = "Небо" }, { id = "fps", label = "FPS" },
-    { id = "parry", label = "Парри" }, { id = "mines", label = "Сапёр" }, { id = "misc", label = "Проч" },
+    { id = "parry", label = "Парри" }, { id = "mines", label = "Сапёр" }, { id = "pong", label = "Пинг" },
+    { id = "misc", label = "Проч" },
 }
 
 --===================== сохранение =====================
@@ -178,11 +187,15 @@ local function saveNow()
         dashOn = S.dashOn, dashKey = S.dashKey.Name, dashDist = S.dashDist, dashCool = S.dashCool,
         spinOn = S.spinOn, spinSpeed = S.spinSpeed, snapOn = S.snapOn,
         espOn = S.espOn, espFill = S.espFill, espOutline = S.espOutline,
-        sky = S.skyMode, boost = S.boost, shadowsOff = S.shadowsOff, fxOff = S.fxOff,
+        sky = S.skyMode, skyFog = S.skyFog, skyFogStart = S.skyFogStart, skyBrightness = S.skyBrightness,
+        skyClock = S.skyClock, skyAmbR = S.skyAmbient.R * 255, skyTintR = S.skyTint.R * 255,
+        skyTintG = S.skyTint.G * 255, skyTintB = S.skyTint.B * 255,
+        boost = S.boost, shadowsOff = S.shadowsOff, fxOff = S.fxOff,
         partsOff = S.partsOff, texOff = S.texOff, cap = S.cap, fov = S.fovOffset,
         hudOn = S.hudOn, hudX = S.hudPos and S.hudPos.X or nil, hudY = S.hudPos and S.hudPos.Y or nil,
         protect = S.protectParts, godHealth = S.godHealth, fb = S.fbOn,
         parryOn = S.parryOn, parryAggro = S.parryAggro,
+        hookOn = S.hookOn, hookAuto = S.hookAuto,
     }
     local ok, data = pcall(function() return game:GetService("HttpService"):JSONEncode(c) end)
     if not ok or not data then return false end
@@ -191,7 +204,6 @@ local function saveNow()
         writefile(CFG_FILE, data)
     end)
 end
--- автосейва нет: пишем только по кнопке
 local function withSave(fn) return function(...) return fn(...) end end
 if canFs() then
     local ok, raw = pcall(readfile, CFG_FILE)
@@ -453,8 +465,6 @@ local function setTurnFix(on)
         S.baseSpeed = nil
     end
 end
-
--- крутилка: мягкий AlignOrientation, не дёргает позицию и не спорит с движением
 local function clearSpin(root)
     if not root then return end
     local al = root:FindFirstChild("SleepSpinAlign")
@@ -489,11 +499,9 @@ local function setSpin(on)
         S.autoRotSaved, S.spinCF = nil, nil
     end
 end
-
 local function yawTo(dir)
     return math.atan2(-dir.X, -dir.Z)
 end
-
 local function moveStep(dt)
     local hum, root = speedHum()
     if not hum then return end
@@ -667,7 +675,7 @@ if not pcall(function() RunS:BindToRenderStep("SleepFov", Enum.RenderPriority.Ca
     track(RunS.RenderStepped:Connect(fovStep))
 end
 
---===================== небо / fullbright =====================
+--===================== небо / свет =====================
 local NIGHT = { Bk = "rbxassetid://159454299", Dn = "rbxassetid://159454296", Ft = "rbxassetid://159454293",
     Lf = "rbxassetid://159454290", Rt = "rbxassetid://159454287", Up = "rbxassetid://159454284" }
 local CLASSIC = { Bk = "rbxasset://textures/sky/sky512_bk.tex", Dn = "rbxasset://textures/sky/sky512_dn.tex",
@@ -703,14 +711,28 @@ local function restoreLighting()
         Lighting.FogColor, Lighting.FogStart, Lighting.FogEnd, Lighting.ClockTime = s.fogColor, s.fogStart, s.fogEnd, s.clock
     end)
 end
+local function pushLive()
+    pcall(function()
+        Lighting.FogStart = S.skyFogStart
+        Lighting.FogEnd = S.skyFog
+        Lighting.FogColor = S.skyTint
+        Lighting.Brightness = S.skyBrightness
+        Lighting.Ambient = S.skyAmbient
+        Lighting.OutdoorAmbient = S.skyOutdoor
+        Lighting.ClockTime = S.skyClock
+    end)
+end
+local function liveEdit()
+    if S.skyMode == "off" then saveLighting() end
+    pushLive()
+end
 local function pushSky()
     if not PRESETS[S.skyMode] then return end
     if S.ourSky then
         S.ourSky.Parent = Lighting
         S.ourSky.StarCount = S.skyStars
     end
-    Lighting.ClockTime, Lighting.Ambient, Lighting.OutdoorAmbient = S.skyClock, S.skyAmbient, S.skyOutdoor
-    Lighting.Brightness, Lighting.FogColor, Lighting.FogStart, Lighting.FogEnd = S.skyBrightness, S.skyTint, 0, S.skyFog
+    pushLive()
 end
 local function applySky(mode)
     local p = PRESETS[mode]
@@ -721,7 +743,7 @@ local function applySky(mode)
     local gs = Lighting:FindFirstChildOfClass("Sky")
     if gs and gs ~= S.skySaved.sky then pcall(function() gs.Parent = nil end) end
     if S.skySaved.sky then pcall(function() S.skySaved.sky.Parent = nil end) end
-    S.skyStars, S.skyFog, S.skyClock, S.skyTint = p.stars, p.fog, p.clock, p.tint
+    S.skyStars, S.skyFog, S.skyFogStart, S.skyClock, S.skyTint = p.stars, p.fog, 0, p.clock, p.tint
     S.skyAmbient, S.skyOutdoor = p.ambient or S.skySaved.ambient, p.outdoor or S.skySaved.outdoor
     S.skyBrightness = p.brightness or S.skySaved.brightness
     if p.set then
@@ -970,6 +992,8 @@ local function watchChar(char)
             local hp = hum.Health
             if S.parryOn and hp > 0 and S.lastHp and hp < S.lastHp then pcall(doParry) end
             S.lastHp = hp
+            if hp <= 0 then return end
+            if S.respawning then return end
             if not S.godHealth or S.healthGuard then return end
             if hp < hum.MaxHealth then
                 S.healthGuard = true pcall(function() hum.Health = hum.MaxHealth end) S.healthGuard = false
@@ -1030,12 +1054,12 @@ local function killerRoot()
     return hum and hum.RootPart
 end
 
---===================== ESP (подсветка сквозь стены) =====================
+--===================== ESP =====================
 local OBJ_KEYS = {
     pallet = { "pallet", "palet", "board", "доск" },
-    window = { "window", "окн", "vault", "glass", "pane", "sill", "стекл" },
+    window = { "window", "окн", "vault", "glass", "pane", "sill", "стекл", "climb", "перел" },
 }
-local ESP_CAP = { pallet = 45, window = 45 }
+local ESP_CAP = { pallet = 45, window = 90 }
 local function espFolder()
     local cam = WS.CurrentCamera
     local f = cam and cam:FindFirstChild("SleepESP")
@@ -1098,13 +1122,20 @@ local function espPosOf(d)
     local pp = d.PrimaryPart or d:FindFirstChildWhichIsA("BasePart", true)
     return pp and pp.Position or nil
 end
+local function espPromptMatch(d)
+    local pp = d:FindFirstChildOfClass("ProximityPrompt")
+    if not pp then return false end
+    local t = ((pp.ActionText or "") .. " " .. (pp.ObjectText or "")):lower()
+    return t:find("vault") ~= nil or t:find("перел") ~= nil or t:find("climb") ~= nil
+end
 local function espNameMatch(d, keys)
-    local nl = d.Name:lower()
-    for _, k in ipairs(keys) do if nl:find(k, 1, true) then return true end end
-    local par = d.Parent
-    if par and par ~= WS and par ~= game then
-        local pl = par.Name:lower()
-        for _, k in ipairs(keys) do if pl:find(k, 1, true) then return true end end
+    local node = d
+    for _ = 1, 4 do
+        if not node or node == WS or node == game then break end
+        local nl = node.Name:lower()
+        for _, k in ipairs(keys) do if nl:find(k, 1, true) then return true end end
+        if node:IsA("BasePart") and espPromptMatch(node) then return true end
+        node = node.Parent
     end
     return false
 end
@@ -1140,7 +1171,7 @@ local function espScan()
                         if pos then table.insert(found, { part = d, dist = (pos - origin).Magnitude }) end
                     end
                     n = n + 1
-                    if n > 14000 then break end
+                    if n > 16000 then break end
                 end
             end
             table.sort(found, function(a, b) return a.dist < b.dist end)
@@ -1172,7 +1203,7 @@ local function setEspCat(cat, on)
     end
 end
 
---===================== парри =====================
+--===================== ремоуты / кнопки =====================
 local function findRemotes(keys, ttl)
     local now = os.clock()
     if now - S.remAt > (ttl or 4) then
@@ -1187,9 +1218,6 @@ local function findRemotes(keys, ttl)
     end
     return S.remCache
 end
-local PARRY_REM = { "parry", "block", "guard", "counter", "deflect" }
-local PARRY_ATK = { "attack", "swing", "slash", "stab", "hit" }
-local RESPAWN_REM = { "respawn", "reset", "revive", "regenerate", "reload" }
 local function guiButtons(keys)
     local out = {}
     local pg = LP:FindFirstChild("PlayerGui")
@@ -1222,6 +1250,18 @@ local function fireRemotes(keys)
         end
     end
 end
+local function pressKey(k)
+    if keypress and keyrelease then
+        pcall(keypress, k) task.wait(0.04) pcall(keyrelease, k)
+        return true
+    end
+    pcall(function()
+        VIM:SendKeyEvent(true, k, false, game)
+        task.wait(0.04)
+        VIM:SendKeyEvent(false, k, false, game)
+    end)
+    return true
+end
 local function rightClick()
     local cam = WS.CurrentCamera
     local vp = cam and cam.ViewportSize
@@ -1230,6 +1270,13 @@ local function rightClick()
     pcall(function() VIM:SendMouseButtonEvent(x, y, 1, true, game, 0) end)
     pcall(function() VIM:SendMouseButtonEvent(x, y, 1, false, game, 0) end)
 end
+
+--===================== парри =====================
+local PARRY_REM = { "parry", "block", "guard", "counter", "deflect" }
+local PARRY_ATK = { "attack", "swing", "slash", "stab", "hit" }
+local RESPAWN_REM = { "respawn", "reset", "revive", "regenerate", "reload" }
+local HOOK_REM = { "unhook", "selfunhook", "self_unhook", "escape", "struggle", "breakfree", "break_free", "wriggle", "wiggle" }
+
 function doParry()
     if os.clock() < S.parryCd then return end
     S.parryCd = os.clock() + S.parryCool
@@ -1267,7 +1314,7 @@ local function hookAnims(p)
             if not S.parryOn or p ~= killerPlr() then return end
             local nm = tostring(tr.Name or ""):lower()
             local id = tostring(tr.Animation and tr.Animation.AnimationId or ""):lower()
-            if nm:find("slash") or nm:find("attack") or nm:find("stab") or nm:find("swing") or nm:find("lunge") or nm:find("swipe") or nm:find("swing")
+            if nm:find("slash") or nm:find("attack") or nm:find("stab") or nm:find("swing") or nm:find("lunge") or nm:find("swipe")
                 or id:find("slash") or id:find("attack") or id:find("swing") then
                 task.delay(S.parryDelay, function() pcall(doParry) end)
             end
@@ -1277,15 +1324,119 @@ end
 for _, p in ipairs(Players:GetPlayers()) do if p ~= LP then hookAnims(p) end end
 track(Players.PlayerAdded:Connect(hookAnims))
 
---===================== респавн (серверный) =====================
+--===================== снятие с крюка =====================
+local function isHooked()
+    local c = LP.Character
+    if not c then return false end
+    local root = c:FindFirstChild("HumanoidRootPart")
+    if not root then return false end
+    for _, a in ipairs({ "Hooked", "IsHooked", "OnHook", "hookStage", "HookStage", "hook" }) do
+        local v = c:GetAttribute(a) or root:GetAttribute(a)
+        if v == true then return true end
+        if type(v) == "number" and v > 0 then return true end
+    end
+    if #guiButtons({ "unhook", "struggle", "breakfree", "wiggle", "escape" }) > 0 then return true end
+    return root.Anchored
+end
+local function readCamp()
+    local c = LP.Character
+    local root = c and c:FindFirstChild("HumanoidRootPart")
+    for _, inst in ipairs({ c, root }) do
+        if inst then
+            for _, a in ipairs({ "Camp", "CampProgress", "AntiCamp", "camp", "campProgress" }) do
+                local v = inst:GetAttribute(a)
+                if type(v) == "number" then return v > 1 and v / 100 or v end
+            end
+        end
+    end
+    local pg = LP:FindFirstChild("PlayerGui")
+    if pg then
+        for _, d in ipairs(pg:GetDescendants()) do
+            if d:IsA("Frame") or d:IsA("ImageLabel") then
+                local nl = d.Name:lower()
+                if nl:find("camp") or nl:find("hook") or nl:find("progress") then
+                    local par = d.Parent
+                    if par and par:IsA("GuiObject") and par.AbsoluteSize.X > 4 then
+                        local rel = d.AbsoluteSize.X / par.AbsoluteSize.X
+                        if rel >= 0 and rel <= 1.05 then return math.clamp(rel, 0, 1) end
+                    end
+                    if d.Size.X.Scale > 0 and d.Size.X.Scale <= 1 then return d.Size.X.Scale end
+                end
+            end
+        end
+    end
+    return nil
+end
+function startUnhook()
+    if S.hookActive or not S.hookOn then return end
+    local c = LP.Character
+    local root = c and c:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+    if not isHooked() then status("не на крюке", WARN) return end
+    S.hookActive = true
+    local saved = root.CFrame
+    local cam = WS.CurrentCamera
+    task.spawn(function()
+        local kr = killerRoot()
+        if kr then
+            pcall(function() root.CFrame = kr.CFrame * CFrame.new(0, -520, 0) end)
+            if cam then pcall(function() cam.CFrame = CFrame.lookAt(kr.Position + Vector3.new(0, 8, 14), kr.Position) end) end
+        end
+        local t0s = os.clock()
+        while S.hookActive and os.clock() - t0s < 20 do
+            local camp = readCamp()
+            if camp and camp >= 0.97 then break end
+            if not isHooked() then break end
+            task.wait(0.05)
+        end
+        for i = 1, 3 do
+            fireRemotes(HOOK_REM)
+            for _, b in ipairs(guiButtons({ "unhook", "struggle", "breakfree", "wiggle", "escape" })) do clickBtn(b) end
+            pressKey(Enum.KeyCode.Space)
+            task.wait(0.18)
+            if not isHooked() then break end
+        end
+        pcall(function() if root.Parent then root.CFrame = saved end end)
+        S.hookActive = false
+        status(isHooked() and "крюк: не снялся" or "снят с крюка", isHooked() and WARN or OKC)
+    end)
+end
+task.spawn(function()
+    local was = false
+    while true do
+        task.wait(0.3)
+        if S.hookOn and S.hookAuto and not S.hookActive then
+            local h = isHooked()
+            if h and not was then task.delay(0.2, function() if S.hookOn and S.hookAuto then pcall(startUnhook) end end) end
+            was = h
+        else
+            was = isHooked()
+        end
+    end
+end)
+
+--===================== респавн =====================
 local function doRespawn()
-    if os.clock() < (S.respCd or 0) then return end
-    S.respCd = os.clock() + 1.5
-    fireRemotes(RESPAWN_REM)
-    for _, b in ipairs(guiButtons(RESPAWN_REM)) do clickBtn(b) end
-    task.delay(0.4, function()
-        local hum = speedHum()
-        if hum and hum.Health > 0 then pcall(function() hum.Health = 0 end) end
+    if os.clock() < S.respCd then return end
+    S.respCd = os.clock() + 2
+    S.respawning = true
+    local c = LP.Character
+    if c then
+        pcall(function() c:BreakJoints() end)
+        local hum = c:FindFirstChildOfClass("Humanoid")
+        if hum then pcall(function() hum.Health = 0 end) end
+    end
+    task.delay(0.5, function()
+        local h = speedHum()
+        if h and h.Health > 0 then pcall(function() h.Health = 0 end) end
+    end)
+    task.delay(1.2, function()
+        local h = speedHum()
+        if h and h.Health > 0 then
+            fireRemotes(RESPAWN_REM)
+            for _, b in ipairs(guiButtons(RESPAWN_REM)) do clickBtn(b) end
+        end
+        S.respawning = false
     end)
     status("респавн")
 end
@@ -1608,6 +1759,66 @@ local function msFlag(c)
     msInfo()
 end
 
+--===================== пинг-понг =====================
+local PG_WIN = 7
+local function pgDraw()
+    if not S.pgBoard then return end
+    if S.pgBall and S.pgBallF then S.pgBallF.Position = UDim2.fromScale(S.pgBall.X, S.pgBall.Y) end
+    if S.pgPF then S.pgPF.Position = UDim2.fromScale(0.025, S.pgPY) end
+    if S.pgEF then S.pgEF.Position = UDim2.fromScale(0.975, S.pgEY) end
+    if S.pgScore then
+        if S.pgOver then
+            S.pgScore.Text = S.pgPS >= PG_WIN and "победа" or "проигрыш"
+        else
+            S.pgScore.Text = S.pgPS .. " : " .. S.pgES
+        end
+    end
+end
+local function pgServe(dir)
+    S.pgBall = Vector2.new(0.5, 0.5)
+    S.pgVel = Vector2.new(dir * 0.55, (math.random() - 0.5) * 0.7)
+    pgDraw()
+end
+local function pgReset()
+    S.pgOver = false
+    S.pgPS, S.pgES = 0, 0
+    S.pgPY, S.pgEY = 0.5, 0.5
+    pgServe(math.random() < 0.5 and -1 or 1)
+end
+local function pgStep(dt)
+    if not S.pgOn or S.pgOver or not S.pgBoard then return end
+    if S.activeTab ~= "pong" or not S.open then return end
+    local b = (S.pgBall or Vector2.new(0.5, 0.5)) + S.pgVel * dt
+    local sp = 0.6 * dt
+    S.pgEY = math.clamp(S.pgEY + math.clamp(b.Y - S.pgEY, -sp, sp), 0.1, 0.9)
+    if b.X <= 0.045 and math.abs(b.Y - S.pgPY) < 0.11 then
+        b = Vector2.new(0.045, b.Y)
+        S.pgVel = Vector2.new(math.abs(S.pgVel.X) * 1.04, S.pgVel.Y + (b.Y - S.pgPY) * 1.7)
+    elseif b.X >= 0.955 and math.abs(b.Y - S.pgEY) < 0.11 then
+        b = Vector2.new(0.955, b.Y)
+        S.pgVel = Vector2.new(-math.abs(S.pgVel.X) * 1.04, S.pgVel.Y + (b.Y - S.pgEY) * 1.7)
+    end
+    if b.Y < 0.03 then b = Vector2.new(b.X, 0.03) S.pgVel = Vector2.new(S.pgVel.X, math.abs(S.pgVel.Y)) end
+    if b.Y > 0.97 then b = Vector2.new(b.X, 0.97) S.pgVel = Vector2.new(S.pgVel.X, -math.abs(S.pgVel.Y)) end
+    if S.pgVel.Magnitude > 1.7 then S.pgVel = S.pgVel.Unit * 1.7 end
+    S.pgBall = b
+    if b.X < 0 then
+        S.pgES = S.pgES + 1
+        if S.pgES >= PG_WIN then S.pgOver = true pgDraw() return end
+        pgServe(1)
+        return
+    elseif b.X > 1 then
+        S.pgPS = S.pgPS + 1
+        if S.pgPS >= PG_WIN then S.pgOver = true pgDraw() return end
+        pgServe(-1)
+        return
+    end
+    pgDraw()
+end
+track(RunS.RenderStepped:Connect(function(dt)
+    if S.pgOn and S.open and S.activeTab == "pong" then pcall(pgStep, math.min(dt, 0.05)) end
+end))
+
 --===================== меню =====================
 local function setOpen(force)
     if not S.shell then return end
@@ -1626,7 +1837,8 @@ end
 local function setTab(id)
     S.activeTab = id
     if S.shell then
-        tween(S.shell, { Size = UDim2.fromOffset(W_SHELL, id == "mines" and H_SHELL_BIG or H_SHELL) }, 0.24)
+        local big = (id == "mines" or id == "pong")
+        tween(S.shell, { Size = UDim2.fromOffset(W_SHELL, big and H_SHELL_BIG or H_SHELL) }, 0.24)
     end
     for k, p in pairs(S.pages) do
         if k == id then
@@ -1790,6 +2002,7 @@ local function build()
         b.MouseButton1Click:Connect(function()
             setTab(t.id)
             if t.id == "mines" and S.msOver then msReset() end
+            if t.id == "pong" then S.pgOn = true if S.pgOver or not S.pgBall then pgReset() end end
         end)
         b.MouseEnter:Connect(function() if S.activeTab ~= t.id then tween(b, { BackgroundTransparency = 0 }, 0.12) end end)
         b.MouseLeave:Connect(function() if S.activeTab ~= t.id then tween(b, { BackgroundTransparency = 0.08 }, 0.13) end end)
@@ -1797,7 +2010,7 @@ local function build()
             BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 2, ScrollBarImageColor3 = ACCENT,
             ScrollBarImageTransparency = 0.35, ScrollingDirection = Enum.ScrollingDirection.Y, CanvasSize = UDim2.new(),
             AutomaticCanvasSize = Enum.AutomaticSize.Y, Visible = false, ZIndex = 7 }, shell)
-        if t.id == "mines" then
+        if t.id == "mines" or t.id == "pong" then
             p.ScrollingEnabled = false
             p.ScrollBarThickness = 0
         end
@@ -1806,11 +2019,11 @@ local function build()
     end
 
     local foot = create("Frame", { Size = UDim2.new(1, -16, 0, 12), Position = UDim2.new(0, 8, 1, -16), BackgroundTransparency = 1, ZIndex = 8 }, shell)
-    S.statusLabel = create("TextLabel", { Size = UDim2.new(1, -210, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBold,
+    S.statusLabel = create("TextLabel", { Size = UDim2.new(1, -222, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBold,
         TextSize = 8, TextColor3 = ACCENT2, TextXAlignment = Enum.TextXAlignment.Left, TextTransparency = 1, Text = "" }, foot)
-    create("TextLabel", { Size = UDim2.fromOffset(206, 12), Position = UDim2.new(1, -206, 0, 0), BackgroundTransparency = 1,
+    create("TextLabel", { Size = UDim2.fromOffset(218, 12), Position = UDim2.new(1, -218, 0, 0), BackgroundTransparency = 1,
         Font = Enum.Font.GothamBold, TextSize = 8, TextColor3 = SUB, TextXAlignment = Enum.TextXAlignment.Right,
-        Text = "v" .. VERSION .. " · Z меню · Q дэш · H респавн" }, foot)
+        Text = "v" .. VERSION .. " · Z меню · Q дэш · H респ · F крюк" }, foot)
 
     -- Внеш
     S.panel = S.pages.look
@@ -1888,6 +2101,21 @@ local function build()
     for _, sk in ipairs(SKY_LIST) do
         chip(skyBox, sk[1], function() applySky(sk[2]) status("небо: " .. sk[1]) end)
     end
+    section("ТУМАН / СВЕТ")
+    slider("Туман начало", 0, 2000, S.skyFogStart, function(v) S.skyFogStart = v liveEdit() end, 10)
+    slider("Туман конец", 100, 6000, S.skyFog, function(v) S.skyFog = v liveEdit() end, 50)
+    slider("Туман R", 0, 255, S.skyTint.R * 255, function(v) S.skyTint = Color3.fromRGB(v, S.skyTint.G * 255, S.skyTint.B * 255) liveEdit() end, 1)
+    slider("Туман G", 0, 255, S.skyTint.G * 255, function(v) S.skyTint = Color3.fromRGB(S.skyTint.R * 255, v, S.skyTint.B * 255) liveEdit() end, 1)
+    slider("Туман B", 0, 255, S.skyTint.B * 255, function(v) S.skyTint = Color3.fromRGB(S.skyTint.R * 255, S.skyTint.G * 255, v) liveEdit() end, 1)
+    slider("Яркость", 0.2, 4, S.skyBrightness, function(v) S.skyBrightness = v liveEdit() end, 0.1,
+        function(v) return string.format("%.1f", v) end)
+    slider("Свет окружения", 0, 255, S.skyAmbient.R * 255, function(v)
+        S.skyAmbient = Color3.fromRGB(v, v, v)
+        S.skyOutdoor = Color3.fromRGB(v, v, v)
+        liveEdit()
+    end, 1)
+    slider("Время", 0, 24, S.skyClock, function(v) S.skyClock = v liveEdit() end, 0.1,
+        function(v) return string.format("%.1f", v) end)
     section("FULLBRIGHT")
     row("Fullbright", S.fbOn, function(v) setFullbright(v) status(v and "fullbright вкл" or "fullbright выкл") end)
 
@@ -1975,8 +2203,46 @@ local function build()
     end
     msReset()
 
+    -- Пинг-понг
+    S.panel = S.pages.pong
+    local pgTop = create("Frame", { Size = UDim2.new(1, -2, 0, 20), BackgroundTransparency = 1, ZIndex = 7 }, S.panel)
+    S.pgScore = create("TextLabel", { Size = UDim2.new(1, -70, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBlack,
+        TextSize = 11, TextColor3 = ACCENT2, TextXAlignment = Enum.TextXAlignment.Left, Text = "0 : 0" }, pgTop)
+    local pgRb = create("TextButton", { Size = UDim2.fromOffset(64, 18), Position = UDim2.new(1, -64, 0, 1), BackgroundColor3 = ROW,
+        BackgroundTransparency = 0.06, BorderSizePixel = 0, AutoButtonColor = false, Font = Enum.Font.GothamBold,
+        TextSize = 9, TextColor3 = TEXT, Text = "заново", ZIndex = 7 }, pgTop)
+    corner(pgRb, 6)
+    pgRb.MouseButton1Click:Connect(function() pgReset() end)
+    pgRb.MouseEnter:Connect(function() tween(pgRb, { BackgroundColor3 = ACCENT, TextColor3 = BG }, 0.1) end)
+    pgRb.MouseLeave:Connect(function() tween(pgRb, { BackgroundColor3 = ROW, TextColor3 = TEXT }, 0.12) end)
+
+    S.pgBoard = create("Frame", { Size = UDim2.new(1, -2, 1, -26), BackgroundColor3 = BG2, BackgroundTransparency = 0.2,
+        BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 7 }, S.panel)
+    corner(S.pgBoard, 8)
+    local line = create("Frame", { Size = UDim2.new(0, 2, 1, -16), Position = UDim2.fromScale(0.5, 0.5),
+        AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = STROKE, BackgroundTransparency = 0.45, BorderSizePixel = 0, ZIndex = 8 }, S.pgBoard)
+    S.pgPF = create("Frame", { Size = UDim2.fromScale(0.018, 0.18), Position = UDim2.fromScale(0.025, 0.5),
+        AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = WHITE, BorderSizePixel = 0, ZIndex = 9 }, S.pgBoard)
+    corner(S.pgPF, 4)
+    S.pgEF = create("Frame", { Size = UDim2.fromScale(0.018, 0.18), Position = UDim2.fromScale(0.975, 0.5),
+        AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = BAD, BorderSizePixel = 0, ZIndex = 9 }, S.pgBoard)
+    corner(S.pgEF, 4)
+    S.pgBallF = create("Frame", { Size = UDim2.fromOffset(11, 11), Position = UDim2.fromScale(0.5, 0.5),
+        AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = ACCENT2, BorderSizePixel = 0, ZIndex = 10 }, S.pgBoard)
+    corner(S.pgBallF, 999)
+    S.pgBoard.MouseMoved:Connect(function(_, y)
+        local top = S.pgBoard.AbsolutePosition.Y
+        local h = math.max(S.pgBoard.AbsoluteSize.Y, 1)
+        S.pgPY = math.clamp((y - top) / h, 0.1, 0.9)
+    end)
+    pgReset()
+
     -- Прочее
     S.panel = S.pages.misc
+    section("КРЮК")
+    row("Снятие с крюка (F)", S.hookOn, function(v) S.hookOn = v status(v and "крюк: вкл" or "крюк: выкл") end)
+    row("Авто при попадании", S.hookAuto, function(v) S.hookAuto = v end, 28)
+    button("Снять сейчас", function() startUnhook() end, true)
     section("СЕРВЕР")
     button("Респавн (H)", function() doRespawn() end, true)
     section("HUD")
@@ -2012,7 +2278,7 @@ local function build()
         for _, n in ipairs({ "SleepEnforce", "SleepMove", "SleepDash", "SleepCap", "SleepFov" }) do
             pcall(function() RunS:UnbindFromRenderStep(n) end)
         end
-        for _, n in ipairs({ "SleepMenu", "SleepDash", "SleepRespawn" }) do pcall(function() CAS:UnbindAction(n) end) end
+        for _, n in ipairs({ "SleepMenu", "SleepDash", "SleepRespawn", "SleepHook" }) do pcall(function() CAS:UnbindAction(n) end) end
         pcall(espClear)
         if S.ourSky then pcall(function() S.ourSky:Destroy() end) end
         if S.partsFolder then for _, o in ipairs(S.partsFolder:GetChildren()) do pcall(function() o:Destroy() end) end end
@@ -2038,6 +2304,12 @@ pcall(function()
         doRespawn() return Enum.ContextActionResult.Sink
     end, false, Enum.ContextActionPriority.High.Value, Enum.KeyCode.H)
 end)
+pcall(function()
+    CAS:BindActionAtPriority("SleepHook", function(_, state)
+        if state ~= Enum.UserInputState.Begin or UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
+        startUnhook() return Enum.ContextActionResult.Sink
+    end, false, Enum.ContextActionPriority.High.Value, S.hookKey)
+end)
 
 --===================== применение сохранения =====================
 if S.cfg then
@@ -2052,8 +2324,21 @@ if S.cfg then
             if type(c.espOutline) == "boolean" then S.espOutline = c.espOutline end
             if type(c.fov) == "number" then S.fovOffset = c.fov end
             if type(c.cap) == "number" then setCap(c.cap) end
+            if type(c.skyFog) == "number" then S.skyFog = c.skyFog end
+            if type(c.skyFogStart) == "number" then S.skyFogStart = c.skyFogStart end
+            if type(c.skyBrightness) == "number" then S.skyBrightness = c.skyBrightness end
+            if type(c.skyClock) == "number" then S.skyClock = c.skyClock end
+            if type(c.skyTintR) == "number" and type(c.skyTintG) == "number" and type(c.skyTintB) == "number" then
+                S.skyTint = Color3.fromRGB(c.skyTintR, c.skyTintG, c.skyTintB)
+            end
+            if type(c.skyAmbR) == "number" then
+                S.skyAmbient = Color3.fromRGB(c.skyAmbR, c.skyAmbR, c.skyAmbR)
+                S.skyOutdoor = S.skyAmbient
+            end
             if c.parryAggro == false then S.parryAggro = false end
             if c.snapOn then S.snapOn = true end
+            if c.hookOn == false then S.hookOn = false end
+            if c.hookAuto == false then S.hookAuto = false end
             if type(c.hudX) == "number" and type(c.hudY) == "number" then
                 S.hudPos = Vector2.new(c.hudX, c.hudY)
                 if S.hudFrame then S.hudFrame.Position = UDim2.fromOffset(c.hudX, c.hudY) end
