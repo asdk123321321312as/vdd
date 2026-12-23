@@ -1,9 +1,9 @@
---[[  Sleepscript VD  ·  v1.9.7  ·  single file
-  Z — меню      Q — дэш      H — респавн
+--[[  Sleepscript VD  ·  v1.9.8  ·  single file
+  Z — меню      Q — дэш      H — респавн      R — доворот 360
   Палитра: белый / голубой.  Всё в одном файле.
 ]]
 
-local VERSION = "1.9.7"
+local VERSION = "1.9.8"
 
 --===================== фатал =====================
 local function showFatal(msg)
@@ -109,7 +109,7 @@ local S = {
     dashCapturing = false,
 
     spinOn = false, spinSpeed = 720, spinCF = nil, lastHp = nil,
-    snapOn = false,
+    snapOn = false, snapKey = Enum.KeyCode.R, snapBusy = false,
 
     espOn = false, espCat = { player = true, killer = true, pallet = true, window = true },
     espColor = { player = CYCLE[1], killer = CYCLE[4], pallet = CYCLE[6], window = CYCLE[2] },
@@ -124,7 +124,7 @@ local S = {
     orig = {}, killedFx = {}, killedParts = {}, killedShadow = {}, killedTex = {},
     matSaved = setmetatable({}, { __mode = "k" }),
 
-    parryOn = false, parryRange = 14, parryDelay = 0.08, parryCool = 0.35, parryCd = 0, parrySpam = false,
+    parryOn = false, parryRange = 14, parryDelay = 0.08, parryCool = 0.28, parryCd = 0, parrySpam = false,
     parryAggro = true,
 
     respawning = false, respCd = 0,
@@ -299,13 +299,21 @@ local function applyHeadless(char, on)
     local parts = headParts(char)
     if #parts == 0 then return end
     for _, p in ipairs(parts) do
-        hookPart(p) setHidden(p, on)
-        for _, d in ipairs(p:GetDescendants()) do if d:IsA("Decal") then setHidden(d, on) end end
+        hookPart(p)
+        -- быстрый путь: уже спрятано и ничего не изменилось
+        if not (on and p:GetAttribute(S.origT) ~= nil and p.Transparency == 1) then setHidden(p, on) end
+        for _, d in ipairs(p:GetDescendants()) do
+            if d:IsA("Decal") and d.Transparency ~= 1 then setHidden(d, on) end
+        end
     end
     for _, acc in ipairs(headAccessories(char, parts)) do
         for _, d in ipairs(acc:GetDescendants()) do
-            if d:IsA("BasePart") then hookPart(d) setHidden(d, on)
-            elseif d:IsA("Decal") then setHidden(d, on) end
+            if d:IsA("BasePart") then
+                hookPart(d)
+                if not (on and d:GetAttribute(S.origT) ~= nil and d.Transparency == 1) then setHidden(d, on) end
+            elseif d:IsA("Decal") and d.Transparency ~= 1 then
+                setHidden(d, on)
+            end
         end
     end
 end
@@ -444,9 +452,10 @@ end
 local function watchSpeed(hum)
     if not hum then return end
     local conn = hum:GetPropertyChangedSignal("WalkSpeed"):Connect(function()
-        if S.turnWrite then return end
+        if S.turnWrite or S.baseSpeed == nil then return end
+        -- базу меняем только когда стоим, иначе поймаем замедление в повороте
+        if hum.MoveDirection.Magnitude > 0.1 then return end
         local cur = hum.WalkSpeed
-        if S.baseSpeed == nil then S.baseSpeed = cur return end
         if math.abs(cur - S.baseSpeed) > 1.5 then S.baseSpeed = cur end
     end)
     track(conn)
@@ -495,40 +504,56 @@ local function setSpin(on)
         S.spinCF = nil
     end
 end
-local function yawTo(dir)
-    return math.atan2(-dir.X, -dir.Z)
+local function faceCam(root)
+    local cam = WS.CurrentCamera
+    if not cam or not root then return end
+    local l = cam.CFrame.LookVector
+    local flat = Vector3.new(l.X, 0, l.Z)
+    if flat.Magnitude < 0.05 then return end
+    local y = math.atan2(-flat.X, -flat.Z)
+    pcall(function() root.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, y, 0) end)
+end
+-- мгновенный доворот: докручивает полный оборот и встаёт по камере
+local function doSnap()
+    if S.snapBusy or S.spinOn then return end
+    local hum, root = speedHum()
+    if not hum or not root then return end
+    S.snapBusy = true
+    local prev = hum.AutoRotate
+    pcall(function() hum.AutoRotate = false end)
+    local start = root.CFrame - root.CFrame.Position
+    local dur, t = 0.1, 0
+    while t < dur do
+        local dt = RunS.RenderStepped:Wait()
+        t = t + dt
+        local a = math.rad(360) * math.clamp(t / dur, 0, 1)
+        pcall(function() root.CFrame = CFrame.new(root.Position) * start * CFrame.Angles(0, a, 0) end)
+    end
+    faceCam(root)
+    pcall(function() hum.AutoRotate = prev end)
+    S.snapBusy = false
 end
 local function moveStep(dt)
     local hum, root = speedHum()
     if not hum then return end
-    -- крутилка выключена, а поворот персонажа остался заблокированным -> возвращаем
-    if not S.spinOn and not hum.AutoRotate then pcall(function() hum.AutoRotate = true end) end
+    if not S.spinOn and not hum.AutoRotate and not S.snapBusy then pcall(function() hum.AutoRotate = true end) end
     if CONFIG.turnFix then
         if S.baseSpeed == nil then S.baseSpeed = hum.WalkSpeed end
-        if S.baseSpeed > 0 then
-            if math.abs(hum.WalkSpeed - S.baseSpeed) > 0.05 and not S.turnWrite then
-                S.turnWrite = true pcall(function() hum.WalkSpeed = S.baseSpeed end) S.turnWrite = false
-            end
-            local mv = hum.MoveDirection
-            if mv.Magnitude > 0.1 and not S.dashActive then
-                local want = mv.Unit * S.baseSpeed
-                local v = root.AssemblyLinearVelocity
-                if (Vector3.new(v.X, 0, v.Z) - want).Magnitude > 0.8 then
-                    pcall(function() root.AssemblyLinearVelocity = Vector3.new(want.X, v.Y, want.Z) end)
-                end
+        local bs = math.max(S.baseSpeed, 8)
+        if math.abs(hum.WalkSpeed - bs) > 0.05 then
+            S.turnWrite = true pcall(function() hum.WalkSpeed = bs end) S.turnWrite = false
+        end
+        local mv = hum.MoveDirection
+        if mv.Magnitude > 0.1 and not S.dashActive and not S.snapBusy then
+            local want = mv.Unit * bs
+            local v = root.AssemblyLinearVelocity
+            if (Vector3.new(v.X, 0, v.Z) - want).Magnitude > 0.15 then
+                pcall(function() root.AssemblyLinearVelocity = Vector3.new(want.X, v.Y, want.Z) end)
             end
         end
     end
-    if S.snapOn and not S.dashActive then
-        local cam = WS.CurrentCamera
-        if cam then
-            local l = cam.CFrame.LookVector
-            local flat = Vector3.new(l.X, 0, l.Z)
-            if flat.Magnitude > 0.05 then
-                local y = yawTo(flat.Unit)
-                pcall(function() root.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, y, 0) end)
-            end
-        end
+    if S.snapOn and not S.dashActive and not S.snapBusy and not S.spinOn then
+        faceCam(root)
     end
     if S.spinOn then
         local al = root:FindFirstChild("SleepSpinAlign")
@@ -645,7 +670,7 @@ local function protectPart(d, on)
 end
 task.spawn(function()
     while true do
-        task.wait(5)
+        task.wait(6)
         if S.protectParts then
             local n = 0
             for _, d in ipairs(WS:GetDescendants()) do
@@ -660,6 +685,7 @@ end))
 
 --===================== fov =====================
 local function fovStep()
+    if S.fovOffset == 0 and S.fovWritten == nil then return end
     local cam = WS.CurrentCamera
     if not cam then return end
     local cur = cam.FieldOfView
@@ -938,23 +964,24 @@ end))
 
 --===================== фиксация =====================
 local function enforce()
-    if not S.partsFolder or not S.partsFolder.Parent then pcall(getFolder) end
+    local needSky = S.skyMode ~= "off"
+    if not CONFIG.headless and not CONFIG.korbloxRight and not needSky then return end
     local list = targets()
     for i = 1, #list do
         if CONFIG.headless then pcall(applyHeadless, list[i], true) end
         if CONFIG.korbloxRight then pcall(applyKorbloxRight, list[i], true) end
     end
-    pcall(cleanupParts, list)
-    if S.skyMode ~= "off" then pcall(pushSky) end
+    if CONFIG.korbloxRight or CONFIG.headless then pcall(cleanupParts, list) end
+    if needSky then pcall(pushSky) end
 end
 if not pcall(function()
     RunS:BindToRenderStep("SleepEnforce", Enum.RenderPriority.Last.Value - 1, function(dt)
-        if CONFIG.force then enforce()
-        else S.enfAcc = S.enfAcc + dt if S.enfAcc >= 0.12 then S.enfAcc = 0 enforce() end end
+        S.enfAcc = S.enfAcc + dt
+        if S.enfAcc >= (CONFIG.force and 0.1 or 0.3) then S.enfAcc = 0 enforce() end
     end)
     S.bound = true
 end) then
-    track(RunS.Heartbeat:Connect(function(dt) S.enfAcc = S.enfAcc + dt if S.enfAcc >= 0.12 then S.enfAcc = 0 enforce() end end))
+    track(RunS.Heartbeat:Connect(function(dt) S.enfAcc = S.enfAcc + dt if S.enfAcc >= 0.15 then S.enfAcc = 0 enforce() end end))
 end
 
 --===================== слежение за персонажем =====================
@@ -964,19 +991,17 @@ local function watchChar(char)
     S.cmTries[char], S.charMode[char] = nil, nil
     S.baseSpeed = nil
     enforce()
-    for _, d in ipairs({ 0.2, 0.5, 0.9, 1.4, 2.2, 3.2 }) do task.delay(d, enforce) end
+    for _, d in ipairs({ 0.3, 0.8, 1.6 }) do task.delay(d, enforce) end
     track(char.DescendantAdded:Connect(function(d)
         if d:IsA("BasePart") then
             hookPart(d)
             if S.boost then pcall(flatPart, d) end
         end
-        task.defer(enforce)
     end))
     track(char.ChildAdded:Connect(function(d)
         if d:IsA("CharacterMesh") and d.BodyPart == Enum.BodyPart.RightLeg and CONFIG.korbloxRight and not d.Name:match("^SleepKorblox") then
             pcall(function() d:Destroy() end)
         end
-        task.defer(enforce)
     end))
     local hum = char:FindFirstChildOfClass("Humanoid")
     if hum then
@@ -999,14 +1024,14 @@ local function watchChar(char)
                 S.healthGuard = true pcall(function() hum.Health = hum.MaxHealth end) S.healthGuard = false
             end
         end))
-        track(hum.Died:Connect(function() for _, d in ipairs({ 0.2, 0.6, 1.2 }) do task.delay(d, enforce) end end))
+        track(hum.Died:Connect(function() task.delay(0.6, enforce) end))
     end
 end
 if LP.Character then watchChar(LP.Character) end
 track(LP.CharacterAdded:Connect(watchChar))
 task.spawn(function()
     while true do
-        task.wait(0.5)
+        task.wait(0.7)
         local c = myChar()
         if c and not S.watched[c] then watchChar(c) end
         if LP.Character and not S.watched[LP.Character] then watchChar(LP.Character) end
@@ -1139,6 +1164,7 @@ local function espNameMatch(d, keys)
     end
     return false
 end
+-- один проход по дереву на все категории сразу
 local function espScan()
     if not S.espOn then return end
     local killer = killerPlr()
@@ -1158,32 +1184,35 @@ local function espScan()
     end
     local cam = WS.CurrentCamera
     local origin = cam and cam.CFrame.Position or Vector3.zero
-    for cat, keys in pairs(OBJ_KEYS) do
-        if S.espCat[cat] then
-            local found = {}
-            local n = 0
-            for _, d in ipairs(WS:GetDescendants()) do
-                if not S.espMap[cat][d] and (d:IsA("BasePart") or d:IsA("Model")) then
-                    local kind = true
-                    if d:IsA("Model") and d:FindFirstChildOfClass("Humanoid") then kind = false end
-                    if kind and espNameMatch(d, keys) then
+    local found = { pallet = {}, window = {} }
+    local n = 0
+    for _, d in ipairs(WS:GetDescendants()) do
+        if d:IsA("BasePart") or d:IsA("Model") then
+            if not (d:IsA("Model") and d:FindFirstChildOfClass("Humanoid")) then
+                for cat, keys in pairs(OBJ_KEYS) do
+                    if S.espCat[cat] and not S.espMap[cat][d] and espNameMatch(d, keys) then
                         local pos = espPosOf(d)
-                        if pos then table.insert(found, { part = d, dist = (pos - origin).Magnitude }) end
+                        if pos then table.insert(found[cat], { part = d, dist = (pos - origin).Magnitude }) end
+                        break
                     end
-                    n = n + 1
-                    if n > 16000 then break end
                 end
             end
-            table.sort(found, function(a, b) return a.dist < b.dist end)
+            n = n + 1
+            if n > 16000 then break end
+        end
+    end
+    for cat, list in pairs(found) do
+        if #list > 0 then
+            table.sort(list, function(a, b) return a.dist < b.dist end)
             local cap = ESP_CAP[cat] or 30
-            for i = 1, math.min(#found, cap) do espAdd(found[i].part, cat) end
+            for i = 1, math.min(#list, cap) do espAdd(list[i].part, cat) end
         end
     end
 end
 track(RunS.RenderStepped:Connect(function()
     if not S.espOn then return end
     local now = os.clock()
-    if now - S.espLast < 0.1 then return end
+    if now - S.espLast < 0.15 then return end
     S.espLast = now
     for cat, map in pairs(S.espMap) do
         for inst in pairs(map) do if not inst.Parent then espRemove(inst, cat) end end
@@ -1276,40 +1305,55 @@ function doParry()
     if S.parryAggro then fireRemotes(PARRY_ATK) end
     for _, b in ipairs(guiButtons(PARRY_REM)) do clickBtn(b) end
 end
-task.spawn(function()
-    while true do
-        task.wait(0.03)
-        if S.parryOn then
-            local kr = killerRoot()
-            local _, root = speedHum()
-            if kr and root then
-                local d = (kr.Position - root.Position).Magnitude
-                if d <= S.parryRange and (S.parrySpam or d <= S.parryRange * 0.55) then pcall(doParry) end
-            end
-        end
-    end
-end)
+local function killerNear()
+    local kr = killerRoot()
+    local _, root = speedHum()
+    if not kr or not root then return false end
+    return (kr.Position - root.Position).Magnitude <= S.parryRange
+end
 local parryAnims = {}
+local function attachAnim(p)
+    local hum = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
+    local anim = hum and hum:FindFirstChildOfClass("Animator")
+    if not anim or parryAnims[p] == anim then return end
+    parryAnims[p] = anim
+    track(anim.AnimationPlayed:Connect(function(tr)
+        if not S.parryOn or p ~= killerPlr() then return end
+        local nm = tostring(tr.Name or ""):lower()
+        local id = tostring(tr.Animation and tr.Animation.AnimationId or ""):lower()
+        local hit = nm:find("slash") or nm:find("attack") or nm:find("stab") or nm:find("swing")
+            or nm:find("lunge") or nm:find("swipe") or id:find("slash") or id:find("attack") or id:find("swing")
+        if not hit then return end
+        if not killerNear() then return end
+        task.delay(S.parryDelay, function() pcall(doParry) end)
+    end))
+end
 local function hookAnims(p)
     p.CharacterAdded:Connect(function()
         task.wait(1)
-        local hum = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
-        local anim = hum and hum:FindFirstChildOfClass("Animator")
-        if not anim or parryAnims[p] then return end
-        parryAnims[p] = true
-        track(anim.AnimationPlayed:Connect(function(tr)
-            if not S.parryOn or p ~= killerPlr() then return end
-            local nm = tostring(tr.Name or ""):lower()
-            local id = tostring(tr.Animation and tr.Animation.AnimationId or ""):lower()
-            if nm:find("slash") or nm:find("attack") or nm:find("stab") or nm:find("swing") or nm:find("lunge") or nm:find("swipe")
-                or id:find("slash") or id:find("attack") or id:find("swing") then
-                task.delay(S.parryDelay, function() pcall(doParry) end)
-            end
-        end))
+        pcall(attachAnim, p)
+    end)
+    task.spawn(function()
+        task.wait(1)
+        pcall(attachAnim, p)
     end)
 end
 for _, p in ipairs(Players:GetPlayers()) do if p ~= LP then hookAnims(p) end end
 track(Players.PlayerAdded:Connect(hookAnims))
+task.spawn(function()
+    local lastAttach = 0
+    while true do
+        task.wait(0.1)
+        if S.parryOn then
+            local now = os.clock()
+            if now - lastAttach > 1.5 then
+                lastAttach = now
+                for _, p in ipairs(Players:GetPlayers()) do if p ~= LP then pcall(attachAnim, p) end end
+            end
+            if S.parrySpam and killerNear() then pcall(doParry) end
+        end
+    end
+end)
 
 --===================== респавн =====================
 local function doRespawn()
@@ -1915,11 +1959,11 @@ local function build()
     end
 
     local foot = create("Frame", { Size = UDim2.new(1, -16, 0, 12), Position = UDim2.new(0, 8, 1, -16), BackgroundTransparency = 1, ZIndex = 8 }, shell)
-    S.statusLabel = create("TextLabel", { Size = UDim2.new(1, -200, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBold,
+    S.statusLabel = create("TextLabel", { Size = UDim2.new(1, -212, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBold,
         TextSize = 8, TextColor3 = ACCENT2, TextXAlignment = Enum.TextXAlignment.Left, TextTransparency = 1, Text = "" }, foot)
-    create("TextLabel", { Size = UDim2.fromOffset(196, 12), Position = UDim2.new(1, -196, 0, 0), BackgroundTransparency = 1,
+    create("TextLabel", { Size = UDim2.fromOffset(208, 12), Position = UDim2.new(1, -208, 0, 0), BackgroundTransparency = 1,
         Font = Enum.Font.GothamBold, TextSize = 8, TextColor3 = SUB, TextXAlignment = Enum.TextXAlignment.Right,
-        Text = "v" .. VERSION .. " · Z меню · Q дэш · H респ" }, foot)
+        Text = "v" .. VERSION .. " · Z · Q · H · R" }, foot)
 
     -- Внеш
     S.panel = S.pages.look
@@ -1976,6 +2020,7 @@ local function build()
     end)
     section("ПОВОРОТЫ")
     row("Мгновенный доворот", S.snapOn, function(v) S.snapOn = v status(v and "доворот вкл" or "доворот выкл") end)
+    button("Доворот 360 (R)", function() doSnap() end)
     row("Убрать замедление в поворотах", CONFIG.turnFix, function(v) setTurnFix(v) status(v and "штраф поворота снят" or "штраф поворота обычный") end)
     section("КРУТИЛКА")
     row("Крутилка", S.spinOn, function(v) setSpin(v) status(v and "крутилка вкл" or "крутилка выкл") end)
@@ -2170,7 +2215,7 @@ local function build()
         for _, n in ipairs({ "SleepEnforce", "SleepMove", "SleepDash", "SleepCap", "SleepFov" }) do
             pcall(function() RunS:UnbindFromRenderStep(n) end)
         end
-        for _, n in ipairs({ "SleepMenu", "SleepDash", "SleepRespawn" }) do pcall(function() CAS:UnbindAction(n) end) end
+        for _, n in ipairs({ "SleepMenu", "SleepDash", "SleepRespawn", "SleepSnap" }) do pcall(function() CAS:UnbindAction(n) end) end
         pcall(espClear)
         if S.ourSky then pcall(function() S.ourSky:Destroy() end) end
         if S.partsFolder then for _, o in ipairs(S.partsFolder:GetChildren()) do pcall(function() o:Destroy() end) end end
@@ -2195,6 +2240,12 @@ pcall(function()
         if state ~= Enum.UserInputState.Begin or UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
         doRespawn() return Enum.ContextActionResult.Sink
     end, false, Enum.ContextActionPriority.High.Value, Enum.KeyCode.H)
+end)
+pcall(function()
+    CAS:BindActionAtPriority("SleepSnap", function(_, state)
+        if state ~= Enum.UserInputState.Begin or UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
+        doSnap() return Enum.ContextActionResult.Sink
+    end, false, Enum.ContextActionPriority.High.Value, S.snapKey)
 end)
 
 --===================== применение сохранения =====================
