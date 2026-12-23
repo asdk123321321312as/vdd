@@ -1,7 +1,6 @@
 --[[  Sleepscript VD  ·  single file
-  RightShift — меню      Z — змейка (открывает меню на вкладке)      X — третье лицо
-  F — снятие с крюка     Q — дэш
-  Палитра: чёрный / белый / фиолетовый.  Всё в одном файле, без вложений.
+  Z — меню      X — третье лицо      F — снятие с крюка      Q — дэш
+  Палитра: белый / голубой.  Всё в одном файле.
 ]]
 
 --===================== фатал =====================
@@ -15,17 +14,17 @@ local function showFatal(msg)
         local g = Instance.new("ScreenGui")
         g.Name, g.ResetOnSpawn, g.DisplayOrder = "SleepFatal", false, 1000000
         local f = Instance.new("Frame")
-        f.Size, f.Position, f.BackgroundColor3, f.BorderSizePixel = UDim2.new(0, 540, 0, 200), UDim2.fromOffset(20, 20), Color3.fromRGB(16, 12, 24), 0
+        f.Size, f.Position, f.BackgroundColor3, f.BorderSizePixel = UDim2.new(0, 540, 0, 200), UDim2.fromOffset(20, 20), Color3.fromRGB(10, 16, 26), 0
         f.Parent = g
         Instance.new("UICorner", f).CornerRadius = UDim.new(0, 10)
         local t = Instance.new("TextLabel")
         t.Size, t.Position, t.BackgroundTransparency = UDim2.new(1, -16, 1, -16), UDim2.fromOffset(8, 8), 1
         t.Font, t.TextSize, t.TextWrapped, t.TextXAlignment, t.TextYAlignment = Enum.Font.Code, 11, true, Enum.TextXAlignment.Left, Enum.TextYAlignment.Top
-        t.TextColor3 = Color3.fromRGB(200, 170, 255)
+        t.TextColor3 = Color3.fromRGB(170, 215, 255)
         t.Text = "SLEEPSCRIPT ERROR\n\n" .. tostring(msg)
         t.Parent = f
         local b = Instance.new("TextButton")
-        b.Size, b.Position, b.BackgroundColor3, b.TextColor3 = UDim2.fromOffset(70, 20), UDim2.new(1, -78, 1, -26), Color3.fromRGB(52, 36, 74), Color3.fromRGB(230, 220, 255)
+        b.Size, b.Position, b.BackgroundColor3, b.TextColor3 = UDim2.fromOffset(70, 20), UDim2.new(1, -78, 1, -26), Color3.fromRGB(28, 52, 84), Color3.fromRGB(220, 240, 255)
         b.Font, b.TextSize, b.Text = Enum.Font.GothamBold, 10, "закрыть"
         b.Parent = f
         Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
@@ -72,24 +71,24 @@ local function stealthGui(g)
     return pcall(function() g.Parent = game:GetService("CoreGui") end)
 end
 
---===================== палитра =====================
-local ACCENT = Color3.fromRGB(139, 92, 246)
-local ACCENT2 = Color3.fromRGB(196, 181, 253)
-local WHITE = Color3.fromRGB(245, 243, 255)
-local BG = Color3.fromRGB(10, 9, 14)
-local BG2 = Color3.fromRGB(17, 15, 24)
-local ROW = Color3.fromRGB(26, 23, 36)
-local OFF = Color3.fromRGB(58, 54, 72)
-local STROKE = Color3.fromRGB(62, 54, 84)
-local TEXT = Color3.fromRGB(240, 238, 250)
-local SUB = Color3.fromRGB(148, 142, 168)
-local OKC = Color3.fromRGB(130, 226, 168)
+--===================== палитра (бело-голубая) =====================
+local ACCENT = Color3.fromRGB(56, 160, 255)
+local ACCENT2 = Color3.fromRGB(178, 224, 255)
+local WHITE = Color3.fromRGB(245, 250, 255)
+local BG = Color3.fromRGB(8, 10, 16)
+local BG2 = Color3.fromRGB(13, 18, 28)
+local ROW = Color3.fromRGB(21, 27, 38)
+local OFF = Color3.fromRGB(47, 57, 74)
+local STROKE = Color3.fromRGB(50, 68, 96)
+local TEXT = Color3.fromRGB(238, 246, 255)
+local SUB = Color3.fromRGB(138, 158, 184)
+local OKC = Color3.fromRGB(128, 226, 176)
 local WARN = Color3.fromRGB(240, 202, 96)
-local BAD = Color3.fromRGB(236, 96, 110)
+local BAD = Color3.fromRGB(236, 104, 116)
 
 local CYCLE = {
-    Color3.fromRGB(160, 110, 255), Color3.fromRGB(255, 110, 200), Color3.fromRGB(255, 90, 90),
-    Color3.fromRGB(96, 226, 255), Color3.fromRGB(120, 240, 160), Color3.fromRGB(255, 214, 96),
+    Color3.fromRGB(90, 170, 255), Color3.fromRGB(150, 225, 255), Color3.fromRGB(255, 120, 170),
+    Color3.fromRGB(255, 96, 96), Color3.fromRGB(120, 240, 160), Color3.fromRGB(255, 214, 96),
     Color3.fromRGB(255, 255, 255),
 }
 
@@ -98,6 +97,7 @@ local CONFIG = { korbloxRight = false, headless = false, force = true, infJump =
 local S = {
     gui = nil, shell = nil, shellScale = nil, open = false, pages = {}, tabBtns = {}, activeTab = nil,
     panel = nil, categoryLabel = nil, statusLabel = nil, statusToken = 0, logBox = nil, logLines = {},
+    mouseSaved = nil,
 
     accCurrent = 0, accOffsetY = 0, accAttr = "SleepHatPart", accLast = "не запускалось",
     accTemplate = nil, accState = "idle", accMountAt = 0, accFailAt = 0, accCache = {},
@@ -106,44 +106,41 @@ local S = {
     hidingNow = false, origT = "SleepOrigT", partsFolder = nil, touchAttr = "SleepOrigTouch",
 
     noclipSaved = {}, noclipLock = false,
-    speedOn = false, speedVal = 32, speedMode = "velocity", speedSaved = nil, speedWrite = false,
+    baseSpeed = nil, turnWrite = false,
 
     dashOn = false, dashKey = Enum.KeyCode.Q, dashDist = 12, dashCool = 0.6, dashCd = 0,
     dashActive = false, dashT = 0, dashDur = 0.14, dashSpeed = 0, dashLeft = 0, dashDir = nil,
-    dashCapturing = false, dashKeyBtn = nil,
+    dashCapturing = false,
 
     spinOn = false, spinSpeed = 720, spinYaw = 0,
 
-    espOn = false, espCat = { player = true, killer = true, gen = true, obj = true },
-    espColor = { player = CYCLE[1], killer = CYCLE[3], gen = CYCLE[6], obj = CYCLE[4] },
-    espAlpha = 0.82, espWidth = 0.55, espFolder = nil, espMap = { player = {}, killer = {}, gen = {}, obj = {} },
+    espOn = false, espCat = { player = true, killer = true, pallet = true, window = true },
+    espColor = { player = CYCLE[1], killer = CYCLE[4], pallet = CYCLE[6], window = CYCLE[2] },
+    espAlpha = 0.8, espWidth = 0.55, espFolder = nil, espMap = { player = {}, killer = {}, pallet = {}, window = {} },
     espLast = 0, espScan = 0, espSeen = {},
 
     skyMode = "off", skyStars = 0, skyFog = 600, skyClock = 1, skyTint = Color3.fromRGB(0, 0, 0),
     skyAmbient = Color3.fromRGB(0, 0, 0), skyOutdoor = Color3.fromRGB(0, 0, 0), skyBrightness = 1,
-    skySaved = nil, ourSky = nil, custom = false,
-    fbOn = false, fbSaved = nil,
+    skySaved = nil, ourSky = nil, custom = false, fbOn = false, fbSaved = nil,
 
     boost = false, shadowsOff = false, fxOff = false, partsOff = false, texOff = false, cap = 240, capOn = false,
     orig = {}, killedFx = {}, killedParts = {}, killedShadow = {}, killedTex = {},
     matSaved = setmetatable({}, { __mode = "k" }),
 
     hookOn = true, hookKey = Enum.KeyCode.F, hookAuto = true, hookActive = false, hookCF = nil,
-    hookPhase = "idle", hookT0 = 0, hookCamp = nil, hookKeyBtn = nil,
+    hookPhase = "idle", hookT0 = 0, hookCamp = nil,
 
-    parryOn = false, parryRange = 14, parryDelay = 0.08, parryCool = 0.35, parryCd = 0,
-    parrySpam = false, parryHits = 0,
+    parryOn = false, parryRange = 14, parryDelay = 0.08, parryCool = 0.35, parryCd = 0, parrySpam = false,
 
     hudOn = false, hudFrame = nil, hudFps = nil, hudPing = nil, hudPos = nil,
     protectParts = false, godHealth = false, healthGuard = false,
 
-    snOn = false, snDir = nil, snNext = nil, snBody = {}, snFood = nil, snScore = 0, snBest = 0,
-    snOver = false, snAcc = 0, snTick = 0.115, snSegs = {}, snCanvas = nil, snScoreLbl = nil,
+    snOn = false, snDir = nil, snNext = nil, snBody = {}, snFood = nil, snFoodPos = { x = 1, y = 1 },
+    snScore = 0, snBest = 0, snOver = false, snAcc = 0, snTick = 0.115, snSegs = {}, snCanvas = nil, snScoreLbl = nil,
 
-    fovTarget = 70, fovWriting = false, thirdPerson = false, camMode = nil, camMin = nil, camMax = nil,
-    watched = setmetatable({}, { __mode = "k" }), hooked = setmetatable({}, { __mode = "k" }),
-    charMode = setmetatable({}, { __mode = "k" }), cmTries = setmetatable({}, { __mode = "k" }),
-    savedCharMesh = setmetatable({}, { __mode = "k" }),
+    camOn = false, camYaw = 0, camPitch = -0.18, camDist = 13, camSens = 0.0022,
+    fovTarget = 70, fovWriting = false,
+
     scanCache = {}, scanAt = 0, tmpList = {}, tmpSeen = {}, lastJump = 0, airJumps = 0,
     enfAcc = 0, bound = false, cfg = nil, killerCache = nil, killerAt = 0,
     remCache = {}, remAt = 0,
@@ -180,12 +177,11 @@ local function saveNow()
         headless = CONFIG.headless, korblox = CONFIG.korbloxRight, force = CONFIG.force,
         infJump = CONFIG.infJump, jumpLimit = CONFIG.jumpLimit, noclip = CONFIG.noclip, turnFix = CONFIG.turnFix,
         acc = S.accCurrent, accOffset = S.accOffsetY, accAlpha = S.accAlpha,
-        speedOn = S.speedOn, speedVal = S.speedVal, speedMode = S.speedMode,
         dashOn = S.dashOn, dashKey = S.dashKey.Name, dashDist = S.dashDist, dashCool = S.dashCool,
-        spinOn = S.spinOn, spinSpeed = S.spinSpeed,
+        spinOn = S.spinOn, spinSpeed = S.spinSpeed, camDist = S.camDist,
         espOn = S.espOn, espAlpha = S.espAlpha, espWidth = S.espWidth,
         sky = S.skyMode, boost = S.boost, shadowsOff = S.shadowsOff, fxOff = S.fxOff,
-        partsOff = S.partsOff, texOff = S.texOff, cap = S.cap, fov = S.fovTarget, third = S.thirdPerson,
+        partsOff = S.partsOff, texOff = S.texOff, cap = S.cap, fov = S.fovTarget, third = S.camOn,
         hudOn = S.hudOn, hudX = S.hudPos and S.hudPos.X or nil, hudY = S.hudPos and S.hudPos.Y or nil,
         protect = S.protectParts, godHealth = S.godHealth, fb = S.fbOn,
         hookKey = S.hookKey.Name, hookAuto = S.hookAuto, parryOn = S.parryOn, snBest = S.snBest,
@@ -350,7 +346,7 @@ local function clearAcc()
     if S.accWeld then pcall(function() S.accWeld:Destroy() end) end
     S.accWeld = nil
     if S.accNode then pcall(function() S.accNode:Destroy() end) end
-    S.accNode, S.accHead, S.accHandle, S.accOffsetCF = nil, nil, nil, nil
+    S.accNode, S.accHead, S.accHandle = nil, nil, nil
     S.accMode, S.accHeadAt = nil, 0
     table.clear(S.accList)
 end
@@ -745,37 +741,32 @@ local function speedHum()
     if not hum or hum.Health <= 0 or not hum.RootPart then return nil end
     return hum, hum.RootPart
 end
-local function applySpeed(on)
-    S.speedOn = on
+local function setTurnFix(on)
+    CONFIG.turnFix = on
     local hum = speedHum()
     if on then
-        if hum then
-            if S.speedSaved == nil then S.speedSaved = hum.WalkSpeed end
-            S.speedWrite = true pcall(function() hum.WalkSpeed = S.speedVal end) S.speedWrite = false
-        end
+        if hum then S.baseSpeed = hum.WalkSpeed end
     else
-        if hum then
-            S.speedWrite = true pcall(function() hum.WalkSpeed = S.speedSaved or 16 end) S.speedWrite = false
-            local r = hum.RootPart
-            if r then pcall(function() local v = r.AssemblyLinearVelocity r.AssemblyLinearVelocity = Vector3.new(0, v.Y, 0) end) end
-        end
-        S.speedSaved = nil
+        if hum and S.baseSpeed then pcall(function() hum.WalkSpeed = S.baseSpeed end) end
+        S.baseSpeed = nil
     end
 end
 local function moveStep(dt)
     local hum, root = speedHum()
     if not hum then return end
-    local target = S.speedOn and S.speedVal or nil
     if CONFIG.turnFix then
-        if target and hum.WalkSpeed ~= target and not S.speedWrite then
-            S.speedWrite = true pcall(function() hum.WalkSpeed = target end) S.speedWrite = false
-        end
-        local mv = hum.MoveDirection
-        if mv.Magnitude > 0.1 and not S.dashActive then
-            local want = mv.Unit * (target or hum.WalkSpeed)
-            local v = root.AssemblyLinearVelocity
-            if (Vector3.new(v.X, 0, v.Z) - want).Magnitude > 0.8 then
-                pcall(function() root.AssemblyLinearVelocity = Vector3.new(want.X, v.Y, want.Z) end)
+        if S.baseSpeed == nil then S.baseSpeed = hum.WalkSpeed end
+        if S.baseSpeed > 0 then
+            if hum.WalkSpeed ~= S.baseSpeed and not S.turnWrite then
+                S.turnWrite = true pcall(function() hum.WalkSpeed = S.baseSpeed end) S.turnWrite = false
+            end
+            local mv = hum.MoveDirection
+            if mv.Magnitude > 0.1 and not S.dashActive then
+                local want = mv.Unit * S.baseSpeed
+                local v = root.AssemblyLinearVelocity
+                if (Vector3.new(v.X, 0, v.Z) - want).Magnitude > 0.8 then
+                    pcall(function() root.AssemblyLinearVelocity = Vector3.new(want.X, v.Y, want.Z) end)
+                end
             end
         end
     end
@@ -809,7 +800,7 @@ local function dashStep(dt)
     if S.dashT >= S.dashDur or S.dashLeft <= 0 then
         S.dashActive = false
         local v = root.AssemblyLinearVelocity
-        local keep = math.max(hum.WalkSpeed, 8)
+        local keep = math.max(S.baseSpeed or hum.WalkSpeed, 8)
         local d = S.dashDir or Vector3.zero
         pcall(function() root.AssemblyLinearVelocity = Vector3.new(d.X * keep, v.Y, d.Z * keep) end)
         return
@@ -858,7 +849,7 @@ local function bindDash()
         end, false, Enum.ContextActionPriority.High.Value, S.dashKey)
     end)
 end
-local function captureKey(cb, btn)
+local function captureKey(cb)
     if S.dashCapturing then return end
     S.dashCapturing = true
     local conn
@@ -939,34 +930,75 @@ track(WS.DescendantAdded:Connect(function(d)
     if S.protectParts and d:IsA("BasePart") then pcall(protectPart, d, true) end
 end))
 
---===================== fov / камера =====================
+--===================== fov =====================
 local function applyFov()
     local cam = WS.CurrentCamera
     if cam and math.abs(cam.FieldOfView - S.fovTarget) > 0.2 then
         S.fovWriting = true pcall(function() cam.FieldOfView = S.fovTarget end) S.fovWriting = false
     end
 end
-local THIRD_ZOOM = 13
-local function applyThirdPerson(on)
-    if on then
-        if S.camMode == nil then
-            S.camMode, S.camMin, S.camMax = LP.CameraMode, LP.CameraMinZoomDistance, LP.CameraMaxZoomDistance
-        end
-        pcall(function() LP.CameraMode = Enum.CameraMode.Classic end)
-        pcall(function()
-            LP.CameraMinZoomDistance = THIRD_ZOOM
-            if LP.CameraMaxZoomDistance < THIRD_ZOOM + 2 then LP.CameraMaxZoomDistance = THIRD_ZOOM + 2 end
-        end)
-    else
-        if S.camMode ~= nil then
-            pcall(function()
-                LP.CameraMode, LP.CameraMinZoomDistance, LP.CameraMaxZoomDistance = S.camMode, S.camMin, S.camMax
-            end)
-        end
-        S.camMode = nil
-    end
-    S.thirdPerson = on
+
+--===================== камера (своя орбита) =====================
+local function camTarget()
+    local hum, root = speedHum()
+    if not root then return nil end
+    return root.Position + Vector3.new(0, 2.2, 0)
 end
+local function camStep(dt)
+    if not S.camOn then return end
+    local cam = WS.CurrentCamera
+    local tgt = camTarget()
+    if not cam or not tgt then return end
+    if cam.CameraType ~= Enum.CameraType.Scriptable then cam.CameraType = Enum.CameraType.Scriptable end
+    local rot = CFrame.Angles(0, S.camYaw, 0) * CFrame.Angles(S.camPitch, 0, 0)
+    local offset = rot * Vector3.new(0, 0, S.camDist)
+    local want = tgt + offset
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    local c = LP.Character
+    params.FilterDescendantsInstances = c and { c } or {}
+    local hit = WS:Raycast(tgt, offset, params)
+    if hit then
+        want = hit.Position + hit.Normal * 0.4
+    end
+    cam.CFrame = CFrame.lookAt(want, tgt)
+    if cam.FieldOfView ~= S.fovTarget then cam.FieldOfView = S.fovTarget end
+end
+if not pcall(function() RunS:BindToRenderStep("SleepCam", Enum.RenderPriority.Camera.Value + 1, camStep) end) then
+    track(RunS.RenderStepped:Connect(camStep))
+end
+local function setCam(on)
+    if on == S.camOn then return end
+    S.camOn = on
+    local cam = WS.CurrentCamera
+    if on then
+        local root = select(2, speedHum())
+        if cam and root then
+            S.camYaw = 0
+            S.camPitch = -0.18
+            local look = cam.CFrame.LookVector
+            S.camYaw = math.atan2(-look.X, -look.Z)
+        end
+        if cam then cam.CameraType = Enum.CameraType.Scriptable end
+        pcall(function() LP.CameraMode = Enum.CameraMode.Classic end)
+        pcall(function() UIS.MouseBehavior = Enum.MouseBehavior.Default end)
+    else
+        if cam then
+            cam.CameraType = Enum.CameraType.Custom
+            local hum = speedHum()
+            if hum then pcall(function() cam.CameraSubject = hum end) end
+        end
+    end
+end
+track(UIS.InputChanged:Connect(function(i)
+    if not S.camOn or S.open then return end
+    if i.UserInputType == Enum.UserInputType.MouseMovement then
+        S.camYaw = S.camYaw - i.Delta.X * S.camSens
+        S.camPitch = math.clamp(S.camPitch - i.Delta.Y * S.camSens, -1.2, 1.2)
+    elseif i.UserInputType == Enum.UserInputType.MouseWheel then
+        S.camDist = math.clamp(S.camDist - i.Position.Z * 2, 4, 32)
+    end
+end))
 
 --===================== небо / fullbright =====================
 local NIGHT = { Bk = "rbxassetid://159454299", Dn = "rbxassetid://159454296", Ft = "rbxassetid://159454293",
@@ -1005,18 +1037,11 @@ local function restoreLighting()
     end)
 end
 local function pushSky()
-    local p = PRESETS[S.skyMode]
-    if not p then return end
-    if S.custom then
-        if S.ourSky then
-            S.ourSky.StarCount = S.skyStars
-            S.ourSky.Parent = Lighting
-        end
-        Lighting.ClockTime, Lighting.Ambient, Lighting.OutdoorAmbient = S.skyClock, S.skyAmbient, S.skyOutdoor
-        Lighting.Brightness, Lighting.FogColor, Lighting.FogStart, Lighting.FogEnd = S.skyBrightness, S.skyTint, 0, S.skyFog
-        return
+    if not PRESETS[S.skyMode] then return end
+    if S.ourSky then
+        S.ourSky.Parent = Lighting
+        S.ourSky.StarCount = S.skyStars
     end
-    if S.ourSky then S.ourSky.Parent = Lighting S.ourSky.StarCount = S.skyStars end
     Lighting.ClockTime, Lighting.Ambient, Lighting.OutdoorAmbient = S.skyClock, S.skyAmbient, S.skyOutdoor
     Lighting.Brightness, Lighting.FogColor, Lighting.FogStart, Lighting.FogEnd = S.skyBrightness, S.skyTint, 0, S.skyFog
 end
@@ -1249,12 +1274,8 @@ local function enforce()
         elseif S.accState == "idle" and not S.accTemplate then loadAccAsync(S.accCurrent)
         elseif S.accState == "failed" and os.clock() - S.accFailAt > 3 then loadAccAsync(S.accCurrent) end
     end
-    if S.thirdPerson then
-        if LP.CameraMode ~= Enum.CameraMode.Classic then pcall(function() LP.CameraMode = Enum.CameraMode.Classic end) end
-        if LP.CameraMinZoomDistance < THIRD_ZOOM - 0.5 then pcall(function() LP.CameraMinZoomDistance = THIRD_ZOOM end) end
-    end
     pcall(applyFov)
-    if S.skyMode ~= "off" or S.fbOn then pcall(pushSky) end
+    if S.skyMode ~= "off" then pcall(pushSky) end
 end
 if not pcall(function()
     RunS:BindToRenderStep("SleepEnforce", Enum.RenderPriority.Last.Value - 1, function(dt)
@@ -1273,9 +1294,9 @@ local function watchChar(char)
     S.cmTries[char], S.charMode[char], S.airJumps, S.accMountAt = nil, nil, 0, 0
     S.accState = S.accTemplate and "ready" or "idle"
     S.accHead, S.accHeadAt = nil, 0
+    S.baseSpeed = nil
     enforce()
     for _, d in ipairs({ 0.2, 0.5, 0.9, 1.4, 2.2, 3.2 }) do task.delay(d, enforce) end
-    if S.speedOn then task.delay(0.3, function() if S.speedOn then pcall(applySpeed, true) end end) end
     track(char.DescendantAdded:Connect(function(d)
         if d:IsA("BasePart") then
             hookPart(d)
@@ -1292,6 +1313,7 @@ local function watchChar(char)
     end))
     local hum = char:FindFirstChildOfClass("Humanoid")
     if hum then
+        if CONFIG.turnFix and not S.baseSpeed then S.baseSpeed = hum.WalkSpeed end
         track(hum:GetPropertyChangedSignal("Health"):Connect(function()
             if not S.godHealth or S.healthGuard then return end
             if hum.Health < hum.MaxHealth then
@@ -1334,8 +1356,8 @@ local function roleScore(plr)
     return sc
 end
 local function killerPlr()
-    if S.killerCache and S.killerCache.Parent and S.killerCache.Character then
-        if os.clock() - S.killerAt < 3 then return S.killerCache end
+    if S.killerCache and S.killerCache.Parent and S.killerCache.Character and os.clock() - S.killerAt < 3 then
+        return S.killerCache
     end
     S.killerAt = os.clock()
     local best, bs = nil, 0
@@ -1355,10 +1377,8 @@ end
 
 --===================== ESP =====================
 local OBJ_KEYS = {
-    gen = { "generator", "gen", "fuse", "machine" },
-    obj = { "pallet", "palet", "board", "hook", "chain", "spike", "item", "chest", "crate", "medkit",
-        "bandage", "flashlight", "dagger", "candle", "water", "shield", "paw", "adrenaline", "clone",
-        "tracker", "gate", "exit", "door", "window" },
+    pallet = { "pallet", "palet", "board" },
+    window = { "window", "окно", "vault" },
 }
 local function espFolder()
     if S.espFolder and S.espFolder.Parent then return S.espFolder end
@@ -1415,34 +1435,36 @@ end
 local function espScan()
     if not S.espOn then return end
     table.clear(S.espSeen)
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= LP and plr.Character then
-            local root = plr.Character:FindFirstChild("HumanoidRootPart") or plr.Character.PrimaryPart
-            if root then
-                S.espSeen[root] = true
-                if S.espCat.killer and plr == killerPlr() then espAdd(root, "killer")
-                elseif S.espCat.player then espAdd(root, "player") end
+    if S.espCat.player or S.espCat.killer then
+        local killer = killerPlr()
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LP and plr.Character then
+                local root = plr.Character:FindFirstChild("HumanoidRootPart") or plr.Character.PrimaryPart
+                if root then
+                    S.espSeen[root] = true
+                    if S.espCat.killer and plr == killer then espAdd(root, "killer")
+                    elseif S.espCat.player then espAdd(root, "player") end
+                end
             end
         end
     end
     for cat, keys in pairs(OBJ_KEYS) do
         if S.espCat[cat] then
-            local map = S.espMap[cat]
-            for inst in pairs(map) do
-                if not inst.Parent or S.espSeen[inst] then espRemove(inst, cat) end
+            for inst in pairs(S.espMap[cat]) do
+                if not inst.Parent then espRemove(inst, cat) end
             end
         end
     end
     local n = 0
     for _, d in ipairs(WS:GetDescendants()) do
-        if d:IsA("BasePart") and not S.espSeen[d] and not d:IsDescendantOf(S.espFolder or WS.CurrentCamera) then
+        if d:IsA("BasePart") and not S.espSeen[d] then
             local nl = d.Name:lower()
             local cat = nil
-            if S.espCat.gen then
-                for _, k in ipairs(OBJ_KEYS.gen) do if nl:find(k, 1, true) then cat = "gen" break end end
+            if S.espCat.pallet then
+                for _, k in ipairs(OBJ_KEYS.pallet) do if nl:find(k, 1, true) then cat = "pallet" break end end
             end
-            if not cat and S.espCat.obj then
-                for _, k in ipairs(OBJ_KEYS.obj) do if nl:find(k, 1, true) then cat = "obj" break end end
+            if not cat and S.espCat.window then
+                for _, k in ipairs(OBJ_KEYS.window) do if nl:find(k, 1, true) then cat = "window" break end end
             end
             if cat then espAdd(d, cat) end
             n = n + 1
@@ -1526,9 +1548,7 @@ local function fireRemotes(keys)
     local c = LP.Character
     for _, r in ipairs(findRemotes(keys)) do
         if r:IsA("RemoteFunction") then
-            for _, args in ipairs({ {}, { c }, { "unhook" } }) do
-                if pcall(function() return r:InvokeServer(table.unpack(args)) end) then fired = fired + 1 break end
-            end
+            if pcall(function() return r:InvokeServer(c) end) then fired = fired + 1 end
         else
             pcall(function() r:FireServer() end) fired = fired + 1
             pcall(function() r:FireServer(c) end)
@@ -1547,8 +1567,7 @@ local function isHooked()
         if type(v) == "number" and v > 0 then return true end
     end
     if #guiButtons({ "unhook", "struggle", "breakfree", "wiggle", "camp" }) > 0 then return true end
-    if root.Anchored then return true end
-    return false
+    return root.Anchored
 end
 local function readCamp()
     local c = LP.Character
@@ -1587,7 +1606,6 @@ local function startUnhook()
     if not isHooked() then status("не на крюке", WARN) return end
     S.hookActive, S.hookCF, S.hookT0 = true, root.CFrame, os.clock()
     local cam = WS.CurrentCamera
-    local oldType = cam and cam.CameraType
     task.spawn(function()
         while S.hookActive do
             local kr = killerRoot()
@@ -1607,7 +1625,7 @@ local function startUnhook()
         end
         if not S.hookActive then return end
         pcall(function() root.CFrame = S.hookCF end)
-        if cam and oldType then pcall(function() cam.CameraType = oldType end) end
+        if cam and not S.camOn then cam.CameraType = Enum.CameraType.Custom end
         task.wait(0.06)
         fireRemotes(HOOK_REM)
         for _, b in ipairs(guiButtons({ "unhook", "struggle", "breakfree", "wiggle" })) do clickBtn(b) end
@@ -1618,15 +1636,13 @@ local function startUnhook()
             for _, b in ipairs(guiButtons({ "unhook", "struggle", "breakfree" })) do clickBtn(b) end
             pressKey(Enum.KeyCode.Space)
         end
-        S.hookActive = false
-        S.hookCamp = nil
+        S.hookActive, S.hookCamp = false, nil
         status(isHooked() and "крюк: не снялся" or "снят с крюка", isHooked() and WARN or OKC)
     end)
 end
 local function doParry()
     if os.clock() < S.parryCd then return end
     S.parryCd = os.clock() + S.parryCool
-    S.parryHits = S.parryHits + 1
     local c = LP.Character
     if not c then return end
     local tool = c:FindFirstChildWhichIsA("Tool")
@@ -1637,54 +1653,34 @@ end
 task.spawn(function()
     while true do
         task.wait(0.05)
-        if not S.parryOn or S.parryActive or true then end
-        if S.parryOn then
+        if S.parryOn and S.parrySpam then
             local kr = killerRoot()
-            local hum, root = speedHum()
-            if kr and root and (kr.Position - root.Position).Magnitude <= S.parryRange then
-                if S.parrySpam then pcall(doParry) end
-            end
+            local _, root = speedHum()
+            if kr and root and (kr.Position - root.Position).Magnitude <= S.parryRange then pcall(doParry) end
         end
     end
 end)
 local parryAnims = {}
-track(Players.PlayerAdded:Connect(function(p)
+local function hookAnims(p)
     p.CharacterAdded:Connect(function()
         task.wait(1)
         local hum = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
         local anim = hum and hum:FindFirstChildOfClass("Animator")
         if not anim or parryAnims[p] then return end
         parryAnims[p] = true
-        track(anim.AnimationPlayed:Connect(function(trackObj)
-            if not S.parryOn or S.parrySpam then return end
-            if p ~= killerPlr() then return end
-            local id = tostring(trackObj.Animation and trackObj.Animation.AnimationId or "")
-            local nm = tostring(trackObj.Name or ""):lower()
-            if nm:find("slash") or nm:find("attack") or nm:find("stab") or nm:find("swing") or nm:find("hit") or nm:find("lunge") or nm:find("swipe")
+        track(anim.AnimationPlayed:Connect(function(tr)
+            if not S.parryOn or S.parrySpam or p ~= killerPlr() then return end
+            local nm = tostring(tr.Name or ""):lower()
+            local id = tostring(tr.Animation and tr.Animation.AnimationId or ""):lower()
+            if nm:find("slash") or nm:find("attack") or nm:find("stab") or nm:find("swing") or nm:find("lunge") or nm:find("swipe")
                 or id:find("slash") or id:find("attack") or id:find("swing") then
                 task.delay(S.parryDelay, function() pcall(doParry) end)
             end
         end))
     end)
-end))
-for _, p in ipairs(Players:GetPlayers()) do
-    if p ~= LP then
-        p.CharacterAdded:Connect(function()
-            task.wait(1)
-            local hum = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
-            local anim = hum and hum:FindFirstChildOfClass("Animator")
-            if not anim or parryAnims[p] then return end
-            parryAnims[p] = true
-            track(anim.AnimationPlayed:Connect(function(trackObj)
-                if not S.parryOn or S.parrySpam or p ~= killerPlr() then return end
-                local nm = tostring(trackObj.Name or ""):lower()
-                if nm:find("slash") or nm:find("attack") or nm:find("stab") or nm:find("swing") or nm:find("lunge") then
-                    task.delay(S.parryDelay, function() pcall(doParry) end)
-                end
-            end))
-        end)
-    end
 end
+for _, p in ipairs(Players:GetPlayers()) do if p ~= LP then hookAnims(p) end end
+track(Players.PlayerAdded:Connect(hookAnims))
 
 --===================== GUI утилиты =====================
 local W_SHELL, H_SHELL = 500, 340
@@ -1801,11 +1797,10 @@ local function button(text, cb, hl)
     btn.MouseLeave:Connect(function() tween(r, { BackgroundColor3 = ROW, BackgroundTransparency = 0.14 }, 0.14) end)
     return l
 end
-local function chip(parent, text, cb, w)
+local function chip(parent, text, cb)
     local b = create("TextButton", { BackgroundColor3 = ROW, BackgroundTransparency = 0.06, BorderSizePixel = 0,
         AutoButtonColor = false, ClipsDescendants = true, Font = Enum.Font.GothamBold, TextSize = 10,
         TextColor3 = TEXT, Text = text, ZIndex = 7 }, parent)
-    if w then b.Size = UDim2.fromOffset(w, 22) end
     corner(b, 7)
     local sc = Instance.new("UIScale", b)
     b.MouseButton1Click:Connect(function()
@@ -1887,17 +1882,19 @@ local function snFrame(i)
     return f
 end
 local function snDraw()
-    for i, f in ipairs(S.snSegs) do
+    for i = 1, math.max(#S.snBody, #S.snSegs) do
         local s = S.snBody[i]
         if s then
+            local f = snFrame(i)
             f.Visible = true
             f.Position = UDim2.fromOffset((s.x - 1) * SN_CELL, (s.y - 1) * SN_CELL)
             f.BackgroundColor3 = i == 1 and WHITE or ACCENT
-        else f.Visible = false end
+        elseif S.snSegs[i] then
+            S.snSegs[i].Visible = false
+        end
     end
     if S.snFood then
         S.snFood.Visible = S.snOn and not S.snOver
-        S.snFood.Position = UDim2.fromOffset((S.snFood.X.Offset), 0)
         S.snFood.Position = UDim2.fromOffset((S.snFoodPos.x - 1) * SN_CELL, (S.snFoodPos.y - 1) * SN_CELL)
     end
     if S.snScoreLbl then S.snScoreLbl.Text = "счёт: " .. S.snScore .. "  ·  рекорд: " .. S.snBest end
@@ -1915,7 +1912,7 @@ end
 local function snStart()
     S.snBody = { { x = 6, y = 7 }, { x = 5, y = 7 }, { x = 4, y = 7 } }
     S.snDir, S.snNext = Vector2.new(1, 0), Vector2.new(1, 0)
-    S.snScore, S.snOver, S.snAcc = 0, false, 0
+    S.snScore, S.snOver, S.snAcc, S.snTick = 0, false, 0, 0.115
     snFoodPlace() snDraw()
 end
 local function snStep()
@@ -1957,12 +1954,17 @@ local function setOpen(force)
     if not S.shell then return end
     S.open = force ~= nil and force or not S.open
     if S.open then
+        if S.mouseSaved == nil then S.mouseSaved = UIS.MouseIconEnabled end
+        pcall(function() UIS.MouseIconEnabled = true end)
         S.shell.Visible = true
         S.shellScale.Scale = 0.9
         tween(S.shellScale, { Scale = 1 }, 0.32, Enum.EasingStyle.Back)
     else
         tween(S.shellScale, { Scale = 0.94 }, 0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-        task.delay(0.16, function() if not S.open and S.shell then S.shell.Visible = false end end)
+        task.delay(0.16, function()
+            if not S.open and S.shell then S.shell.Visible = false end
+            if S.mouseSaved ~= nil then pcall(function() UIS.MouseIconEnabled = S.mouseSaved end) S.mouseSaved = nil end
+        end)
     end
 end
 local function setTab(id)
@@ -1978,15 +1980,10 @@ local function setTab(id)
         if k == id then
             tween(b, { BackgroundColor3 = ACCENT, TextColor3 = BG, BackgroundTransparency = 0 }, 0.13)
         else
-            tween(b, { BackgroundColor3 = ROW, TextColor3 = Color3.fromRGB(205, 200, 220), BackgroundTransparency = 0.08 }, 0.13)
+            tween(b, { BackgroundColor3 = ROW, TextColor3 = Color3.fromRGB(200, 214, 232), BackgroundTransparency = 0.08 }, 0.13)
         end
     end
     for _, t in ipairs(TABS) do if t.id == id and S.categoryLabel then S.categoryLabel.Text = string.upper(t.label) end end
-end
-local function openSnake()
-    if not S.open then setOpen(true) end
-    setTab("snake")
-    if S.snOver or not S.snOn then S.snOn = true snStart() end
 end
 local function setHud(on)
     S.hudOn = on
@@ -2061,7 +2058,6 @@ task.spawn(function()
             local ok, v = pcall(function() return Stats.Network.ServerStatsItem["Data Ping"]:GetValue() end)
             if ok and type(v) == "number" then
                 S.hudPing.Text = tostring(math.floor(v + 0.5))
-                S.hudPing.TextColor3 = hudTone(math.floor(v + 0.5), 999, 80)
                 if v <= 80 then S.hudPing.TextColor3 = OKC elseif v <= 160 then S.hudPing.TextColor3 = WARN else S.hudPing.TextColor3 = BAD end
             else S.hudPing.Text = "--" S.hudPing.TextColor3 = SUB end
         else frames = 0 end
@@ -2083,7 +2079,7 @@ local function build()
 
     local bg = Instance.new("UIGradient")
     bg.Rotation = 120
-    bg.Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, BG2), ColorSequenceKeypoint.new(0.55, BG), ColorSequenceKeypoint.new(1, Color3.fromRGB(24, 17, 36)) })
+    bg.Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, BG2), ColorSequenceKeypoint.new(0.55, BG), ColorSequenceKeypoint.new(1, Color3.fromRGB(14, 24, 40)) })
     bg.Parent = shell
 
     local st, stg = stroke(shell, ACCENT, WHITE, 1.1)
@@ -2112,7 +2108,7 @@ local function build()
         BackgroundTransparency = 0.1, Text = "×", TextColor3 = TEXT, TextSize = 16, Font = Enum.Font.GothamBold, AutoButtonColor = false, ZIndex = 9 }, head)
     corner(close, 8)
     close.MouseButton1Click:Connect(function() setOpen(false) end)
-    close.MouseEnter:Connect(function() tween(close, { BackgroundColor3 = Color3.fromRGB(92, 62, 150), BackgroundTransparency = 0 }, 0.12) end)
+    close.MouseEnter:Connect(function() tween(close, { BackgroundColor3 = Color3.fromRGB(34, 84, 140), BackgroundTransparency = 0 }, 0.12) end)
     close.MouseLeave:Connect(function() tween(close, { BackgroundColor3 = ROW, BackgroundTransparency = 0.1 }, 0.12) end)
 
     local tabBar = create("Frame", { Position = UDim2.fromOffset(8, 46), Size = UDim2.new(1, -16, 0, 26), BackgroundTransparency = 1, ZIndex = 8 }, shell)
@@ -2126,13 +2122,13 @@ local function build()
 
     for i, t in ipairs(TABS) do
         local b = create("TextButton", { Name = t.id, Size = UDim2.new(1 / #TABS, -3, 1, 0), LayoutOrder = i, BackgroundColor3 = ROW,
-            BackgroundTransparency = 0.08, Text = t.label, TextColor3 = Color3.fromRGB(205, 200, 220), TextSize = 8,
+            BackgroundTransparency = 0.08, Text = t.label, TextColor3 = Color3.fromRGB(200, 214, 232), TextSize = 8,
             Font = Enum.Font.GothamBold, AutoButtonColor = false, ZIndex = 8 }, tabBar)
         corner(b, 7)
         S.tabBtns[t.id] = b
         b.MouseButton1Click:Connect(function()
             setTab(t.id)
-            if t.id == "snake" and not S.snOn then S.snOn = true snStart() end
+            if t.id == "snake" and (not S.snOn or S.snOver) then S.snOn = true snStart() end
         end)
         b.MouseEnter:Connect(function() if S.activeTab ~= t.id then tween(b, { BackgroundTransparency = 0 }, 0.12) end end)
         b.MouseLeave:Connect(function() if S.activeTab ~= t.id then tween(b, { BackgroundTransparency = 0.08 }, 0.13) end end)
@@ -2149,18 +2145,18 @@ local function build()
         TextSize = 8, TextColor3 = ACCENT2, TextXAlignment = Enum.TextXAlignment.Left, TextTransparency = 1, Text = "" }, foot)
     create("TextLabel", { Size = UDim2.fromOffset(156, 12), Position = UDim2.new(1, -156, 0, 0), BackgroundTransparency = 1,
         Font = Enum.Font.GothamBold, TextSize = 8, TextColor3 = SUB, TextXAlignment = Enum.TextXAlignment.Right,
-        Text = "RS меню · Z змейка · X камера" }, foot)
+        Text = "Z меню · X камера · F крюк" }, foot)
 
     -- Внеш
     S.panel = S.pages.look
     section("ВНЕШКА")
-    local setHeadless = row("Headless", CONFIG.headless, function(v)
+    row("Headless", CONFIG.headless, function(v)
         CONFIG.headless = v
         local list = targets()
         for i = 1, #list do pcall(applyHeadless, list[i], v) end
         status(v and "headless вкл" or "headless выкл")
     end)
-    local setKor = row("Korblox правая нога", CONFIG.korbloxRight, function(v)
+    row("Korblox правая нога", CONFIG.korbloxRight, function(v)
         CONFIG.korbloxRight = v
         local list = targets()
         for i = 1, #list do pcall(applyKorbloxRight, list[i], v) end
@@ -2201,14 +2197,14 @@ local function build()
     row("ESP вкл", S.espOn, function(v) setEsp(v) status(v and "esp вкл" or "esp выкл") end)
     row("Игроки", S.espCat.player, function(v) S.espCat.player = v setEsp(S.espOn) end, 28)
     row("Убийца", S.espCat.killer, function(v) S.espCat.killer = v setEsp(S.espOn) end, 28)
-    row("Генераторы", S.espCat.gen, function(v) S.espCat.gen = v setEsp(S.espOn) end, 28)
-    row("Объекты / крюки / двери", S.espCat.obj, function(v) S.espCat.obj = v setEsp(S.espOn) end, 28)
-    slider("Яркость (прозрачность)", 0.4, 1, S.espAlpha, function(v) S.espAlpha = v espRefreshColors() end, 0.02,
+    row("Палеты", S.espCat.pallet, function(v) S.espCat.pallet = v setEsp(S.espOn) end, 28)
+    row("Окна", S.espCat.window, function(v) S.espCat.window = v setEsp(S.espOn) end, 28)
+    slider("Яркость", 0.4, 1, S.espAlpha, function(v) S.espAlpha = v espRefreshColors() end, 0.02,
         function(v) return math.floor((1 - v) * 100) .. "%" end)
     slider("Толщина", 0.2, 2, S.espWidth, function(v) S.espWidth = v espRefreshColors() end, 0.05)
     section("ЦВЕТА")
     local cg = chipGrid(2, 2)
-    for _, item in ipairs({ { "player", "Игроки" }, { "killer", "Убийца" }, { "gen", "Генераторы" }, { "obj", "Объекты" } }) do
+    for _, item in ipairs({ { "player", "Игроки" }, { "killer", "Убийца" }, { "pallet", "Палеты" }, { "window", "Окна" } }) do
         local idx = 1
         for i, c in ipairs(CYCLE) do if c == S.espColor[item[1]] then idx = i break end end
         local b = chip(cg, item[2], function()
@@ -2223,15 +2219,10 @@ local function build()
 
     -- Движение
     S.panel = S.pages.move
-    section("СКОРОСТЬ")
-    row("Спидхак", S.speedOn, function(v) applySpeed(v) status(v and "скорость " .. S.speedVal or "скорость обычная") end)
-    slider("Скорость", 16, 250, S.speedVal, function(v)
-        S.speedVal = v
-        if S.speedOn then local hum = speedHum() if hum then S.speedWrite = true pcall(function() hum.WalkSpeed = v end) S.speedWrite = false end end
-    end, 1)
-    row("Убрать замедление в поворотах", CONFIG.turnFix, function(v) CONFIG.turnFix = v end, 28)
-    section("АВТОДОВОРОТ 360")
-    row("Крутить", S.spinOn, function(v) S.spinOn = v status(v and "доворот вкл" or "доворот выкл") end)
+    section("ПОВОРОТЫ")
+    row("Убрать замедление в поворотах", CONFIG.turnFix, function(v) setTurnFix(v) status(v and "штраф поворота снят" or "штраф поворота обычный") end)
+    section("КРУТИЛКА")
+    row("Крутилка", S.spinOn, function(v) S.spinOn = v status(v and "крутилка вкл" or "крутилка выкл") end)
     slider("Градусов в секунду", 90, 2000, S.spinSpeed, function(v) S.spinSpeed = v end, 10)
     section("ДЭШ")
     row("Дэш", S.dashOn, function(v) S.dashOn = v S.dashActive = false bindDash() status(v and "дэш вкл" or "дэш выкл") end)
@@ -2263,7 +2254,10 @@ local function build()
     S.panel = S.pages.cam
     section("КАМЕРА")
     slider("FOV", 40, 120, S.fovTarget, function(v) S.fovTarget = v applyFov() end, 1)
-    row("Третье лицо (X)", S.thirdPerson, function(v) applyThirdPerson(v) status(v and "третье лицо" or "обычная камера") end)
+    row("Третье лицо (X)", S.camOn, function(v) setCam(v) status(v and "третье лицо" or "обычная камера") end)
+    slider("Дистанция камеры", 4, 32, S.camDist, function(v) S.camDist = v end, 1)
+    slider("Чувствительность", 0.5, 5, S.camSens * 1000, function(v) S.camSens = v / 1000 end, 0.1,
+        function(v) return string.format("%.1f", v) end)
 
     -- Небо
     S.panel = S.pages.sky
@@ -2297,7 +2291,7 @@ local function build()
     -- FPS
     S.panel = S.pages.fps
     section("FPS BOOST")
-    local setBoost = row("FPS Boost", S.boost, function(v)
+    row("FPS Boost", S.boost, function(v)
         S.boost = v
         if v then S.shadowsOff, S.fxOff, S.partsOff, S.texOff = true, true, true, true end
         syncFps()
@@ -2335,11 +2329,7 @@ local function build()
         log("— unhook —")
         for _, r in ipairs(findRemotes(HOOK_REM, 0)) do log("remote: " .. r:GetFullName()) end
         for _, b in ipairs(guiButtons(HOOK_REM)) do log("gui: " .. b:GetFullName()) end
-        for _, a in ipairs({ "Hooked", "Camp", "CampProgress" }) do
-            local v = LP.Character and (LP.Character:GetAttribute(a) or (LP.Character:FindFirstChild("HumanoidRootPart") and LP.Character.HumanoidRootPart:GetAttribute(a)))
-            if v ~= nil then log(a .. " = " .. tostring(v)) end
-        end
-        status("см. вкладку Проч → лог")
+        status("см. лог в Проч")
     end)
 
     -- Парри
@@ -2365,14 +2355,13 @@ local function build()
     section("ЗМЕЙКА")
     S.snScoreLbl = create("TextLabel", { Size = UDim2.new(1, -2, 0, 14), BackgroundTransparency = 1, Font = Enum.Font.GothamBold,
         TextSize = 9, TextColor3 = ACCENT2, TextXAlignment = Enum.TextXAlignment.Left, Text = "счёт: 0 · рекорд: " .. S.snBest, ZIndex = 7 }, S.panel)
-    S.snCanvas = create("Frame", { Size = UDim2.fromOffset(SN_COLS * SN_CELL, SN_ROWS * SN_CELL), BackgroundColor3 = Color3.fromRGB(16, 14, 22),
+    S.snCanvas = create("Frame", { Size = UDim2.fromOffset(SN_COLS * SN_CELL, SN_ROWS * SN_CELL), BackgroundColor3 = Color3.fromRGB(12, 16, 24),
         BorderSizePixel = 0, ZIndex = 8 }, S.panel)
     corner(S.snCanvas, 8)
     stroke(S.snCanvas, ACCENT, ACCENT2, 1)
     S.snFood = create("Frame", { Size = UDim2.fromOffset(SN_CELL - 2, SN_CELL - 2), BackgroundColor3 = WHITE,
         BorderSizePixel = 0, Visible = false, ZIndex = 10 }, S.snCanvas)
     corner(S.snFood, 999)
-    S.snFoodPos = { x = 1, y = 1 }
     create("TextLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Font = Enum.Font.GothamBlack, TextSize = 11,
         TextColor3 = ACCENT2, Text = "стрелки / WASD", ZIndex = 6 }, S.snCanvas)
     local srow = create("Frame", { Size = UDim2.new(1, -2, 0, 24), BackgroundTransparency = 1, ZIndex = 7 }, S.panel)
@@ -2388,10 +2377,8 @@ local function build()
     section("ЗАЩИТА")
     row("Иммунитет к урону", S.protectParts, function(v)
         S.protectParts = v
-        if v then
-            for _, d in ipairs(WS:GetDescendants()) do if d:IsA("BasePart") and isHazName(d.Name) then protectPart(d, true) end end
-        else
-            for _, d in ipairs(WS:GetDescendants()) do if d:IsA("BasePart") and d:GetAttribute(S.touchAttr) ~= nil then protectPart(d, false) end end
+        for _, d in ipairs(WS:GetDescendants()) do
+            if d:IsA("BasePart") and isHazName(d.Name) then protectPart(d, v) end
         end
         status(v and "иммунитет вкл" or "иммунитет выкл")
     end)
@@ -2425,7 +2412,7 @@ local function build()
     button("Копировать лог", function()
         if setclipboard then pcall(setclipboard, table.concat(S.logLines, "\n")) status("скопировано") else status("буфер недоступен", WARN) end
     end)
-    local logScroll = create("ScrollingFrame", { Size = UDim2.new(1, -2, 0, 150), BackgroundColor3 = Color3.fromRGB(14, 12, 20),
+    local logScroll = create("ScrollingFrame", { Size = UDim2.new(1, -2, 0, 150), BackgroundColor3 = Color3.fromRGB(11, 15, 22),
         BorderSizePixel = 0, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 2,
         ScrollBarImageColor3 = ACCENT, ZIndex = 7 }, S.panel)
     corner(logScroll, 8)
@@ -2462,8 +2449,8 @@ local function build()
     end))
 
     S.gui.Destroying:Connect(function()
-        for _, n in ipairs({ "SleepEnforce", "SleepMove", "SleepDash", "SleepCap" }) do pcall(function() RunS:UnbindFromRenderStep(n) end) end
-        for _, n in ipairs({ "SleepMenu", "SleepHook", "SleepSnake", "SleepThird" }) do pcall(function() CAS:UnbindAction(n) end) end
+        for _, n in ipairs({ "SleepEnforce", "SleepMove", "SleepDash", "SleepCap", "SleepCam" }) do pcall(function() RunS:UnbindFromRenderStep(n) end) end
+        for _, n in ipairs({ "SleepMenu", "SleepHook", "SleepThird", "SleepDash" }) do pcall(function() CAS:UnbindAction(n) end) end
         pcall(restoreNoclip)
         pcall(saveNow)
         pcall(espClear)
@@ -2483,20 +2470,24 @@ pcall(function()
     CAS:BindActionAtPriority("SleepMenu", function(_, state)
         if state ~= Enum.UserInputState.Begin or UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
         setOpen() return Enum.ContextActionResult.Sink
-    end, false, Enum.ContextActionPriority.High.Value, Enum.KeyCode.RightShift)
+    end, false, Enum.ContextActionPriority.High.Value, Enum.KeyCode.Z)
 end)
 pcall(function()
     CAS:BindActionAtPriority("SleepThird", function(_, state)
         if state ~= Enum.UserInputState.Begin or UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
-        applyThirdPerson(not S.thirdPerson) return Enum.ContextActionResult.Sink
+        setCam(not S.camOn) return Enum.ContextActionResult.Sink
     end, false, Enum.ContextActionPriority.High.Value, Enum.KeyCode.X)
 end)
-pcall(function()
-    CAS:BindActionAtPriority("SleepHook", function(_, state)
-        if state ~= Enum.UserInputState.Begin or UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
-        startUnhook() return Enum.ContextActionResult.Sink
-    end, false, Enum.ContextActionPriority.High.Value, S.hookKey)
-end)
+local function bindHookKey()
+    pcall(function() CAS:UnbindAction("SleepHook") end)
+    pcall(function()
+        CAS:BindActionAtPriority("SleepHook", function(_, state)
+            if state ~= Enum.UserInputState.Begin or UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
+            startUnhook() return Enum.ContextActionResult.Sink
+        end, false, Enum.ContextActionPriority.High.Value, S.hookKey)
+    end)
+end
+bindHookKey()
 
 local snKeys = {
     [Enum.KeyCode.Up] = Vector2.new(0, -1), [Enum.KeyCode.W] = Vector2.new(0, -1),
@@ -2506,17 +2497,12 @@ local snKeys = {
 }
 track(UIS.InputBegan:Connect(function(input, gp)
     if gp or UIS:GetFocusedTextBox() then return end
-    if input.KeyCode == Enum.KeyCode.Z then
-        openSnake()
-        return
-    end
-    if S.open and S.activeTab == "snake" then
-        local d = snKeys[input.KeyCode]
-        if d then
-            if not (d.X == -S.snDir.X and d.Y == -S.snDir.Y) and not (d.X == S.snDir.X and d.Y == S.snDir.Y) then S.snNext = d end
-            if S.snOver then snStart() end
-        elseif input.KeyCode == Enum.KeyCode.Space and S.snOver then snStart() end
-    end
+    if not S.open or S.activeTab ~= "snake" then return end
+    local d = snKeys[input.KeyCode]
+    if d then
+        if not (d.X == -S.snDir.X and d.Y == -S.snDir.Y) then S.snNext = d end
+        if S.snOver then snStart() end
+    elseif input.KeyCode == Enum.KeyCode.Space and S.snOver then snStart() end
 end))
 
 -- авто-крюк
@@ -2540,23 +2526,13 @@ if S.cfg then
             if type(c.accOffset) == "number" then S.accOffsetY = c.accOffset end
             if type(c.accAlpha) == "number" then S.accAlpha = c.accAlpha end
             if type(c.acc) == "number" and c.acc > 0 then pcall(setAcc, c.acc) end
-            if type(c.speedVal) == "number" then S.speedVal = c.speedVal end
-            if type(c.speedMode) == "string" then S.speedMode = c.speedMode end
             if type(c.dashKey) == "string" and Enum.KeyCode[c.dashKey] then S.dashKey = Enum.KeyCode[c.dashKey] end
-            if type(c.hookKey) == "string" and Enum.KeyCode[c.hookKey] then
-                S.hookKey = Enum.KeyCode[c.hookKey]
-                pcall(function() CAS:UnbindAction("SleepHook") end)
-                pcall(function()
-                    CAS:BindActionAtPriority("SleepHook", function(_, state)
-                        if state ~= Enum.UserInputState.Begin or UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
-                        startUnhook() return Enum.ContextActionResult.Sink
-                    end, false, Enum.ContextActionPriority.High.Value, S.hookKey)
-                end)
-            end
+            if type(c.hookKey) == "string" and Enum.KeyCode[c.hookKey] then S.hookKey = Enum.KeyCode[c.hookKey] bindHookKey() end
             if type(c.hookAuto) == "boolean" then S.hookAuto = c.hookAuto end
             if type(c.dashDist) == "number" then S.dashDist = c.dashDist end
             if type(c.dashCool) == "number" then S.dashCool = c.dashCool end
             if type(c.spinSpeed) == "number" then S.spinSpeed = c.spinSpeed end
+            if type(c.camDist) == "number" then S.camDist = c.camDist end
             if type(c.espAlpha) == "number" then S.espAlpha = c.espAlpha end
             if type(c.espWidth) == "number" then S.espWidth = c.espWidth end
             if type(c.snBest) == "number" then S.snBest = c.snBest end
@@ -2567,6 +2543,7 @@ if S.cfg then
                 S.hudPos = Vector2.new(c.hudX, c.hudY)
                 if S.hudFrame then S.hudFrame.Position = UDim2.fromOffset(c.hudX, c.hudY) end
             end
+            if c.turnFix == false then setTurnFix(false) end
             if c.headless then CONFIG.headless = true enforce() end
             if c.korblox then CONFIG.korbloxRight = true enforce() end
             if c.infJump then CONFIG.infJump = true end
@@ -2574,10 +2551,9 @@ if S.cfg then
             if c.protect then S.protectParts = true end
             if c.godHealth then S.godHealth = true end
             if c.hudOn then setHud(true) end
-            if c.third then applyThirdPerson(true) end
+            if c.third then setCam(true) end
             if c.spinOn then S.spinOn = true end
             if c.dashOn then S.dashOn = true bindDash() end
-            if c.speedOn then applySpeed(true) end
             if c.espOn then setEsp(true) end
             if c.boost then S.boost = true syncFps() end
             if c.fb then setFullbright(true) end
