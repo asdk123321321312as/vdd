@@ -1,5 +1,5 @@
 --[[  Sleepscript VD  ·  single file
-  Z — меню      X — третье лицо      F — снятие с крюка      Q — дэш
+  Z — меню      X — третье лицо      Q — дэш
   Палитра: белый / голубой.  Всё в одном файле.
 ]]
 
@@ -53,7 +53,6 @@ local RunS = ref(game:GetService("RunService"))
 local CAS = ref(game:GetService("ContextActionService"))
 local Stats = ref(game:GetService("Stats"))
 local RS = ref(game:GetService("ReplicatedStorage"))
-local VIM = ref(game:GetService("VirtualInputManager"))
 local WS = ref(workspace)
 local LP = Players.LocalPlayer
 local t0 = 0
@@ -121,16 +120,12 @@ local S = {
     orig = {}, killedFx = {}, killedParts = {}, killedShadow = {}, killedTex = {},
     matSaved = setmetatable({}, { __mode = "k" }),
 
-    hookOn = true, hookKey = Enum.KeyCode.F, hookAuto = true, hookActive = false, hookCF = nil,
-    hookT0 = 0, hookCamp = nil,
-
     parryOn = false, parryRange = 14, parryDelay = 0.08, parryCool = 0.35, parryCd = 0, parrySpam = false,
 
     hudOn = false, hudFrame = nil, hudFps = nil, hudPing = nil, hudPos = nil,
     protectParts = false, godHealth = false, healthGuard = false,
 
-    snOn = false, snDir = nil, snNext = nil, snBody = {}, snFood = nil, snFoodPos = { x = 1, y = 1 },
-    snScore = 0, snBest = 0, snOver = false, snAcc = 0, snTick = 0.115, snSegs = {}, snCanvas = nil, snScoreLbl = nil,
+    msCells = {}, msGen = false, msOver = nil, msFlags = 0, msInfo = nil, msBoard = nil,
 
     camOn = false, camYaw = 0, camPitch = -0.18, camDist = 13, camSens = 0.0022,
     fovOffset = 0, fovBase = nil, fovWritten = nil,
@@ -151,8 +146,7 @@ local HAZ = { "kill", "damage", "dmg", "hurt", "lava", "spike", "saw", "trap", "
 local TABS = {
     { id = "look", label = "Внеш" }, { id = "esp", label = "ESP" }, { id = "move", label = "Движ" },
     { id = "cam", label = "Кам" }, { id = "sky", label = "Небо" }, { id = "fps", label = "FPS" },
-    { id = "hook", label = "Крюк" }, { id = "parry", label = "Парри" }, { id = "snake", label = "Змейка" },
-    { id = "misc", label = "Проч" },
+    { id = "parry", label = "Парри" }, { id = "mines", label = "Сапёр" }, { id = "misc", label = "Проч" },
 }
 
 --===================== сохранение =====================
@@ -169,7 +163,7 @@ local function saveNow()
         partsOff = S.partsOff, texOff = S.texOff, cap = S.cap, fov = S.fovOffset, third = S.camOn,
         hudOn = S.hudOn, hudX = S.hudPos and S.hudPos.X or nil, hudY = S.hudPos and S.hudPos.Y or nil,
         protect = S.protectParts, godHealth = S.godHealth, fb = S.fbOn,
-        hookKey = S.hookKey.Name, hookAuto = S.hookAuto, parryOn = S.parryOn, snBest = S.snBest,
+        parryOn = S.parryOn,
     }
     local ok, data = pcall(function() return game:GetService("HttpService"):JSONEncode(c) end)
     if not ok or not data then return false end
@@ -464,7 +458,7 @@ local function moveStep(dt)
             end
         end
     end
-    if S.spinOn then
+    if S.spinOn and not S.dashActive then
         S.spinYaw = (S.spinYaw + math.rad(S.spinSpeed) * dt) % (math.pi * 2)
         pcall(function() root.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, S.spinYaw, 0) end)
     end
@@ -474,16 +468,12 @@ if not pcall(function() RunS:BindToRenderStep("SleepMove", Enum.RenderPriority.L
 end
 
 --===================== дэш =====================
+-- направление берём строго от камеры: MoveDirection в этой игре приходит инвертированным
 local function dashDir()
-    local hum = speedHum()
-    if not hum then return nil end
-    local mv = hum.MoveDirection
-    local flat = Vector3.new(mv.X, 0, mv.Z)
-    if flat.Magnitude > 0.1 then return flat.Unit end
     local cam = WS.CurrentCamera
     if not cam then return nil end
     local l = cam.CFrame.LookVector
-    flat = Vector3.new(l.X, 0, l.Z)
+    local flat = Vector3.new(l.X, 0, l.Z)
     if flat.Magnitude < 0.05 then return nil end
     return flat.Unit
 end
@@ -503,7 +493,8 @@ local function dashStep(dt)
     local step = math.min(S.dashLeft, S.dashSpeed * dt)
     S.dashLeft = S.dashLeft - step
     pcall(function()
-        root.CFrame = root.CFrame + S.dashDir * step
+        local pos = root.Position + S.dashDir * step
+        root.CFrame = CFrame.lookAt(pos, pos + S.dashDir)
         local v = root.AssemblyLinearVelocity
         root.AssemblyLinearVelocity = Vector3.new(0, v.Y, 0)
     end)
@@ -534,8 +525,10 @@ local function bindDash()
     pcall(function() CAS:UnbindAction("SleepDash") end)
     if not S.dashOn then return end
     pcall(function()
-        CAS:BindActionAtPriority("SleepDash", function(_, state)
-            if state ~= Enum.UserInputState.Begin or S.dashCapturing then return Enum.ContextActionResult.Pass end
+        CAS:BindActionAtPriority("SleepDash", function(_, state, input)
+            if state ~= Enum.UserInputState.Begin then return Enum.ContextActionResult.Pass end
+            if S.dashCapturing or UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
+            if input and input.KeyCode ~= S.dashKey then return Enum.ContextActionResult.Pass end
             doDash()
             return Enum.ContextActionResult.Pass
         end, false, Enum.ContextActionPriority.High.Value, S.dashKey)
@@ -1132,7 +1125,7 @@ local function setEsp(on)
     if on then espScan() else espClear() end
 end
 
---===================== крюк / парри =====================
+--===================== парри =====================
 local function findRemotes(keys, ttl)
     local now = os.clock()
     if now - S.remAt > (ttl or 4) then
@@ -1147,7 +1140,6 @@ local function findRemotes(keys, ttl)
     end
     return S.remCache
 end
-local HOOK_REM = { "unhook", "selfunhook", "self_unhook", "escape", "struggle", "breakfree", "break_free", "wriggle", "wiggle" }
 local PARRY_REM = { "parry", "block", "guard", "counter", "deflect" }
 local function guiButtons(keys)
     local out = {}
@@ -1170,18 +1162,6 @@ local function clickBtn(b)
     end
     return false
 end
-local function pressKey(k)
-    if keypress and keyrelease then
-        pcall(keypress, k) task.wait(0.04) pcall(keyrelease, k)
-        return true
-    end
-    pcall(function()
-        VIM:SendKeyEvent(true, k, false, game)
-        task.wait(0.04)
-        VIM:SendKeyEvent(false, k, false, game)
-    end)
-    return true
-end
 local function fireRemotes(keys)
     local c = LP.Character
     for _, r in ipairs(findRemotes(keys)) do
@@ -1192,90 +1172,6 @@ local function fireRemotes(keys)
             pcall(function() r:FireServer(c) end)
         end
     end
-end
-local function isHooked()
-    local c = LP.Character
-    if not c then return false end
-    local root = c:FindFirstChild("HumanoidRootPart")
-    if not root then return false end
-    for _, a in ipairs({ "Hooked", "IsHooked", "OnHook", "hookStage", "HookStage", "hook" }) do
-        local v = c:GetAttribute(a) or root:GetAttribute(a)
-        if v == true then return true end
-        if type(v) == "number" and v > 0 then return true end
-    end
-    if #guiButtons({ "unhook", "struggle", "breakfree", "wiggle", "camp" }) > 0 then return true end
-    return root.Anchored
-end
-local function readCamp()
-    local c = LP.Character
-    local root = c and c:FindFirstChild("HumanoidRootPart")
-    for _, inst in ipairs({ c, root }) do
-        if inst then
-            for _, a in ipairs({ "Camp", "CampProgress", "AntiCamp", "camp", "campProgress" }) do
-                local v = inst:GetAttribute(a)
-                if type(v) == "number" then return v > 1 and v / 100 or v end
-            end
-        end
-    end
-    local pg = LP:FindFirstChild("PlayerGui")
-    if pg then
-        for _, d in ipairs(pg:GetDescendants()) do
-            if d:IsA("Frame") or d:IsA("ImageLabel") then
-                local nl = d.Name:lower()
-                if nl:find("camp") or nl:find("hook") or nl:find("progress") then
-                    local par = d.Parent
-                    if par and par:IsA("GuiObject") and par.AbsoluteSize.X > 4 then
-                        local rel = d.AbsoluteSize.X / par.AbsoluteSize.X
-                        if rel >= 0 and rel <= 1.05 then return math.clamp(rel, 0, 1) end
-                    end
-                    if d.Size.X.Scale > 0 and d.Size.X.Scale <= 1 then return d.Size.X.Scale end
-                end
-            end
-        end
-    end
-    return nil
-end
-local function startUnhook()
-    if S.hookActive or not S.hookOn then return end
-    local c = LP.Character
-    local root = c and c:FindFirstChild("HumanoidRootPart")
-    if not root then return end
-    if not isHooked() then status("не на крюке", WARN) return end
-    S.hookActive, S.hookCF, S.hookT0 = true, root.CFrame, os.clock()
-    local cam = WS.CurrentCamera
-    task.spawn(function()
-        while S.hookActive do
-            local kr = killerRoot()
-            if kr then
-                pcall(function() root.CFrame = kr.CFrame * CFrame.new(0, -520, 0) end)
-                if cam then
-                    pcall(function()
-                        cam.CameraType = Enum.CameraType.Scriptable
-                        cam.CFrame = CFrame.lookAt(kr.Position + Vector3.new(0, 8, 14), kr.Position)
-                    end)
-                end
-            end
-            local camp = readCamp()
-            S.hookCamp = camp
-            if (camp and camp >= 0.97) or os.clock() - S.hookT0 > 25 then break end
-            task.wait()
-        end
-        if not S.hookActive then return end
-        pcall(function() root.CFrame = S.hookCF end)
-        if cam and not S.camOn then cam.CameraType = Enum.CameraType.Custom end
-        task.wait(0.06)
-        fireRemotes(HOOK_REM)
-        for _, b in ipairs(guiButtons({ "unhook", "struggle", "breakfree", "wiggle" })) do clickBtn(b) end
-        pressKey(Enum.KeyCode.Space)
-        task.wait(0.4)
-        if isHooked() then
-            fireRemotes(HOOK_REM)
-            for _, b in ipairs(guiButtons({ "unhook", "struggle", "breakfree" })) do clickBtn(b) end
-            pressKey(Enum.KeyCode.Space)
-        end
-        S.hookActive, S.hookCamp = false, nil
-        status(isHooked() and "крюк: не снялся" or "снят с крюка", isHooked() and WARN or OKC)
-    end)
 end
 local function doParry()
     if os.clock() < S.parryCd then return end
@@ -1321,6 +1217,7 @@ track(Players.PlayerAdded:Connect(hookAnims))
 
 --===================== GUI утилиты =====================
 local W_SHELL, H_SHELL = 500, 340
+local H_SHELL_BIG = 566
 local function create(cls, props, parent)
     local o = Instance.new(cls)
     for k, v in pairs(props) do o[k] = v end
@@ -1500,85 +1397,145 @@ local function slider(text, min, max, default, cb, step, fmt)
     end
 end
 
---===================== змейка =====================
-local SN_CELL, SN_COLS, SN_ROWS = 14, 20, 13
-local function snFrame(i)
-    local f = S.snSegs[i]
-    if not f then
-        f = create("Frame", { Size = UDim2.fromOffset(SN_CELL - 2, SN_CELL - 2), BackgroundColor3 = ACCENT,
-            BorderSizePixel = 0, Visible = false, ZIndex = 9 }, S.snCanvas)
-        corner(f, 3)
-        S.snSegs[i] = f
-    end
-    return f
-end
-local function snDraw()
-    for i = 1, math.max(#S.snBody, #S.snSegs) do
-        local s = S.snBody[i]
-        if s then
-            local f = snFrame(i)
-            f.Visible = true
-            f.Position = UDim2.fromOffset((s.x - 1) * SN_CELL, (s.y - 1) * SN_CELL)
-            f.BackgroundColor3 = i == 1 and WHITE or ACCENT
-        elseif S.snSegs[i] then
-            S.snSegs[i].Visible = false
+--===================== сапёр =====================
+local MS_COLS, MS_ROWS, MS_MINES = 12, 9, 20
+local MS_NUM = {
+    Color3.fromRGB(120, 190, 255), Color3.fromRGB(120, 240, 160), Color3.fromRGB(255, 214, 96),
+    Color3.fromRGB(205, 160, 255), Color3.fromRGB(255, 150, 110), Color3.fromRGB(110, 225, 225),
+    Color3.fromRGB(240, 240, 255), Color3.fromRGB(170, 180, 200),
+}
+local function msNeighbors(cell)
+    local out = {}
+    for dx = -1, 1 do
+        for dy = -1, 1 do
+            if dx ~= 0 or dy ~= 0 then
+                local r = S.msCells[cell.y + dy]
+                local c = r and r[cell.x + dx]
+                if c then table.insert(out, c) end
+            end
         end
     end
-    if S.snFood then
-        S.snFood.Visible = S.snOn and not S.snOver
-        S.snFood.Position = UDim2.fromOffset((S.snFoodPos.x - 1) * SN_CELL, (S.snFoodPos.y - 1) * SN_CELL)
-    end
-    if S.snScoreLbl then S.snScoreLbl.Text = "счёт: " .. S.snScore .. "  ·  рекорд: " .. S.snBest end
+    return out
 end
-local function snFoodPlace()
-    local tries = 0
-    repeat
-        S.snFoodPos = { x = math.random(1, SN_COLS), y = math.random(1, SN_ROWS) }
-        tries = tries + 1
-        local bad = false
-        for _, s in ipairs(S.snBody) do if s.x == S.snFoodPos.x and s.y == S.snFoodPos.y then bad = true break end end
-        if not bad then break end
-    until tries > 200
+local function msInfo()
+    if not S.msInfo then return end
+    if S.msOver == "win" then S.msInfo.Text = "победа"
+    elseif S.msOver == "lose" then S.msInfo.Text = "мина"
+    else S.msInfo.Text = "мин: " .. (MS_MINES - S.msFlags) end
 end
-local function snStart()
-    S.snBody = { { x = 6, y = 7 }, { x = 5, y = 7 }, { x = 4, y = 7 } }
-    S.snDir, S.snNext = Vector2.new(1, 0), Vector2.new(1, 0)
-    S.snScore, S.snOver, S.snAcc, S.snTick = 0, false, 0, 0.115
-    snFoodPlace() snDraw()
-end
-local function snStep()
-    S.snDir = S.snNext
-    local head = S.snBody[1]
-    local nx, ny = head.x + S.snDir.X, head.y + S.snDir.Y
-    if nx < 1 or nx > SN_COLS or ny < 1 or ny > SN_ROWS then
-        S.snOver = true
-        if S.snScore > S.snBest then S.snBest = S.snScore pcall(queueSave) end
-        snDraw() return
-    end
-    for i = 1, #S.snBody - 1 do
-        if S.snBody[i].x == nx and S.snBody[i].y == ny then
-            S.snOver = true
-            if S.snScore > S.snBest then S.snBest = S.snScore pcall(queueSave) end
-            snDraw() return
+local function msReset()
+    S.msGen, S.msOver, S.msFlags = false, nil, 0
+    for y = 1, MS_ROWS do
+        local rowc = S.msCells[y]
+        if rowc then
+            for x = 1, MS_COLS do
+                local c = rowc[x]
+                c.mine, c.num, c.revealed, c.flagged = false, 0, false, false
+                c.btn.BackgroundColor3 = ROW
+                c.btn.Text = ""
+                c.btn.TextColor3 = TEXT
+                c.dot.Visible = false
+            end
         end
     end
-    table.insert(S.snBody, 1, { x = nx, y = ny })
-    if S.snFoodPos.x == nx and S.snFoodPos.y == ny then
-        S.snScore = S.snScore + 1
-        if S.snTick > 0.06 then S.snTick = S.snTick - 0.002 end
-        snFoodPlace()
-    else table.remove(S.snBody) end
-    snDraw()
+    msInfo()
 end
-task.spawn(function()
-    while true do
-        local dt = task.wait()
-        if S.snOn and not S.snOver and S.activeTab == "snake" and S.open then
-            S.snAcc = S.snAcc + dt
-            if S.snAcc >= S.snTick then S.snAcc = 0 snStep() end
+local function msBuild(fx, fy)
+    local safe = {}
+    for dx = -1, 1 do for dy = -1, 1 do safe[(fx + dx) .. ":" .. (fy + dy)] = true end end
+    local pool = {}
+    for y = 1, MS_ROWS do
+        for x = 1, MS_COLS do
+            if not safe[x .. ":" .. y] then table.insert(pool, S.msCells[y][x]) end
         end
     end
-end)
+    for i = #pool, 2, -1 do
+        local j = math.random(i)
+        pool[i], pool[j] = pool[j], pool[i]
+    end
+    for i = 1, math.min(MS_MINES, #pool) do pool[i].mine = true end
+    for y = 1, MS_ROWS do
+        for x = 1, MS_COLS do
+            local c = S.msCells[y][x]
+            if not c.mine then
+                local n = 0
+                for _, nb in ipairs(msNeighbors(c)) do if nb.mine then n = n + 1 end end
+                c.num = n
+            end
+        end
+    end
+    S.msGen = true
+end
+local function msCheck()
+    local left = 0
+    for y = 1, MS_ROWS do
+        for x = 1, MS_COLS do
+            local c = S.msCells[y][x]
+            if not c.mine and not c.revealed then left = left + 1 end
+        end
+    end
+    if left > 0 then return end
+    S.msOver = "win"
+    for y = 1, MS_ROWS do
+        for x = 1, MS_COLS do
+            local c = S.msCells[y][x]
+            if c.mine and not c.flagged then c.flagged = true c.dot.Visible = true end
+        end
+    end
+    S.msFlags = MS_MINES
+    msInfo()
+end
+local function msLose()
+    S.msOver = "lose"
+    for y = 1, MS_ROWS do
+        for x = 1, MS_COLS do
+            local c = S.msCells[y][x]
+            if c.mine and not c.flagged then
+                c.btn.BackgroundColor3 = Color3.fromRGB(58, 26, 32)
+                c.btn.Text = "*"
+                c.btn.TextColor3 = BAD
+            elseif c.flagged and not c.mine then
+                c.btn.BackgroundColor3 = Color3.fromRGB(42, 34, 24)
+            end
+        end
+    end
+    msInfo()
+end
+local function msReveal(c)
+    if not c or c.flagged or c.revealed or S.msOver then return end
+    if not S.msGen then msBuild(c.x, c.y) end
+    if c.mine then
+        c.revealed = true
+        c.btn.BackgroundColor3 = BAD
+        c.btn.Text = ""
+        msLose()
+        return
+    end
+    local stack = { c }
+    while #stack > 0 do
+        local cur = table.remove(stack)
+        if not cur.revealed and not cur.flagged then
+            cur.revealed = true
+            cur.btn.BackgroundColor3 = BG
+            if cur.num > 0 then
+                cur.btn.Text = tostring(cur.num)
+                cur.btn.TextColor3 = MS_NUM[cur.num]
+            else
+                for _, nb in ipairs(msNeighbors(cur)) do
+                    if not nb.revealed and not nb.mine and not nb.flagged then table.insert(stack, nb) end
+                end
+            end
+        end
+    end
+    msCheck()
+end
+local function msFlag(c)
+    if not c or c.revealed or S.msOver then return end
+    c.flagged = not c.flagged
+    S.msFlags = S.msFlags + (c.flagged and 1 or -1)
+    c.dot.Visible = c.flagged
+    msInfo()
+end
 
 --===================== меню =====================
 local function setOpen(force)
@@ -1600,6 +1557,9 @@ local function setOpen(force)
 end
 local function setTab(id)
     S.activeTab = id
+    if S.shell then
+        tween(S.shell, { Size = UDim2.fromOffset(W_SHELL, id == "mines" and H_SHELL_BIG or H_SHELL) }, 0.24)
+    end
     for k, p in pairs(S.pages) do
         if k == id then
             p.Visible = true
@@ -1702,7 +1662,8 @@ local function build()
     ENV.SleepVD = S.gui
     if not stealthGui(S.gui) then S.gui.Parent = LP:WaitForChild("PlayerGui") end
 
-    local shell = create("Frame", { Position = UDim2.new(0.5, -W_SHELL / 2, 0.5, -H_SHELL / 2), Size = UDim2.fromOffset(W_SHELL, H_SHELL),
+    local shell = create("Frame", { Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
+        Size = UDim2.fromOffset(W_SHELL, H_SHELL),
         BackgroundColor3 = BG, BackgroundTransparency = 0.04, BorderSizePixel = 0, ClipsDescendants = true, Visible = false, ZIndex = 1 }, S.gui)
     corner(shell, 12)
     S.shell = shell
@@ -1759,7 +1720,7 @@ local function build()
         S.tabBtns[t.id] = b
         b.MouseButton1Click:Connect(function()
             setTab(t.id)
-            if t.id == "snake" and (not S.snOn or S.snOver) then S.snOn = true snStart() end
+            if t.id == "mines" and S.msOver then msReset() end
         end)
         b.MouseEnter:Connect(function() if S.activeTab ~= t.id then tween(b, { BackgroundTransparency = 0 }, 0.12) end end)
         b.MouseLeave:Connect(function() if S.activeTab ~= t.id then tween(b, { BackgroundTransparency = 0.08 }, 0.13) end end)
@@ -1767,6 +1728,10 @@ local function build()
             BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 2, ScrollBarImageColor3 = ACCENT,
             ScrollBarImageTransparency = 0.35, ScrollingDirection = Enum.ScrollingDirection.Y, CanvasSize = UDim2.new(),
             AutomaticCanvasSize = Enum.AutomaticSize.Y, Visible = false, ZIndex = 7 }, shell)
+        if t.id == "mines" then
+            p.ScrollingEnabled = false
+            p.ScrollBarThickness = 0
+        end
         local lay = Instance.new("UIListLayout") lay.Padding = UDim.new(0, 5) lay.Parent = p
         S.pages[t.id] = p
     end
@@ -1776,7 +1741,7 @@ local function build()
         TextSize = 8, TextColor3 = ACCENT2, TextXAlignment = Enum.TextXAlignment.Left, TextTransparency = 1, Text = "" }, foot)
     create("TextLabel", { Size = UDim2.fromOffset(156, 12), Position = UDim2.new(1, -156, 0, 0), BackgroundTransparency = 1,
         Font = Enum.Font.GothamBold, TextSize = 8, TextColor3 = SUB, TextXAlignment = Enum.TextXAlignment.Right,
-        Text = "Z меню · X камера · F крюк" }, foot)
+        Text = "Z меню · X камера · Q дэш" }, foot)
 
     -- Внеш
     S.panel = S.pages.look
@@ -1891,28 +1856,6 @@ local function build()
     row("Текстуры off", S.texOff, function(v) S.texOff = v setTextures(S.boost and v) end, 28)
     slider("Лимит FPS", 60, 360, S.cap, function(v) setCap(v) end, 10)
 
-    -- Крюк
-    S.panel = S.pages.hook
-    section("СНЯТИЕ С КРЮКА")
-    row("Система включена", S.hookOn, function(v) S.hookOn = v status(v and "крюк: вкл" or "крюк: выкл") end)
-    local hkBtn = button("Клавиша: " .. S.hookKey.Name, function()
-        status("нажми клавишу")
-        captureKey(function(k) S.hookKey = k hkBtn.Text = "Клавиша: " .. k.Name bindHookKey() pcall(queueSave) status("биндо: " .. k.Name) end)
-    end)
-    row("Авто при попадании на крюк", S.hookAuto, function(v) S.hookAuto = v end, 28)
-    button("Снять сейчас", function() startUnhook() end, true)
-    local campLbl = create("TextLabel", { Size = UDim2.new(1, -2, 0, 14), BackgroundTransparency = 1, Font = Enum.Font.GothamBold,
-        TextSize = 9, TextColor3 = SUB, TextXAlignment = Enum.TextXAlignment.Left, Text = "camp: --", ZIndex = 7 }, S.panel)
-    task.spawn(function()
-        while campLbl.Parent do
-            task.wait(0.2)
-            local v = readCamp()
-            local hooked = isHooked()
-            campLbl.Text = string.format("крюк: %s · camp: %s", hooked and "да" or "нет", v and string.format("%.0f%%", v * 100) or "--")
-            campLbl.TextColor3 = hooked and (v and v > 0.9 and OKC or WARN) or SUB
-        end
-    end)
-
     -- Парри
     S.panel = S.pages.parry
     section("AUTO PARRY DAGGER")
@@ -1925,25 +1868,57 @@ local function build()
         function(v) return string.format("%.2f", v) .. "с" end)
     button("Парри сейчас", function() doParry() status("парри") end, true)
 
-    -- Змейка
-    S.panel = S.pages.snake
-    section("ЗМЕЙКА")
-    S.snScoreLbl = create("TextLabel", { Size = UDim2.new(1, -2, 0, 14), BackgroundTransparency = 1, Font = Enum.Font.GothamBold,
-        TextSize = 9, TextColor3 = ACCENT2, TextXAlignment = Enum.TextXAlignment.Left, Text = "счёт: 0 · рекорд: " .. S.snBest, ZIndex = 7 }, S.panel)
-    S.snCanvas = create("Frame", { Size = UDim2.fromOffset(SN_COLS * SN_CELL, SN_ROWS * SN_CELL), BackgroundColor3 = Color3.fromRGB(12, 16, 24),
-        BorderSizePixel = 0, ZIndex = 8 }, S.panel)
-    corner(S.snCanvas, 8)
-    stroke(S.snCanvas, ACCENT, ACCENT2, 1)
-    S.snFood = create("Frame", { Size = UDim2.fromOffset(SN_CELL - 2, SN_CELL - 2), BackgroundColor3 = WHITE,
-        BorderSizePixel = 0, Visible = false, ZIndex = 10 }, S.snCanvas)
-    corner(S.snFood, 999)
-    create("TextLabel", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Font = Enum.Font.GothamBlack, TextSize = 11,
-        TextColor3 = ACCENT2, Text = "стрелки / WASD", ZIndex = 6 }, S.snCanvas)
-    local srow = create("Frame", { Size = UDim2.new(1, -2, 0, 24), BackgroundTransparency = 1, ZIndex = 7 }, S.panel)
-    local sg = Instance.new("UIGridLayout", srow)
-    sg.CellSize = UDim2.new(0.5, -3, 0, 22) sg.CellPadding = UDim2.fromOffset(3, 0)
-    chip(srow, "Заново", function() snStart() status("змейка заново") end)
-    chip(srow, "Пауза", function() S.snOn = not S.snOn status(S.snOn and "продолжаю" or "пауза") end)
+    -- Сапёр
+    S.panel = S.pages.mines
+    local msTop = create("Frame", { Size = UDim2.new(1, -2, 0, 20), BackgroundTransparency = 1, ZIndex = 7 }, S.panel)
+    S.msInfo = create("TextLabel", { Size = UDim2.new(1, -70, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBold,
+        TextSize = 10, TextColor3 = SUB, TextXAlignment = Enum.TextXAlignment.Left, Text = "мин: " .. MS_MINES }, msTop)
+    local msRb = create("TextButton", { Size = UDim2.fromOffset(64, 18), Position = UDim2.new(1, -64, 0, 1), BackgroundColor3 = ROW,
+        BackgroundTransparency = 0.06, BorderSizePixel = 0, AutoButtonColor = false, Font = Enum.Font.GothamBold,
+        TextSize = 9, TextColor3 = TEXT, Text = "заново", ZIndex = 7 }, msTop)
+    corner(msRb, 6)
+    msRb.MouseButton1Click:Connect(function() msReset() end)
+    msRb.MouseEnter:Connect(function() tween(msRb, { BackgroundColor3 = ACCENT, TextColor3 = BG }, 0.1) end)
+    msRb.MouseLeave:Connect(function() tween(msRb, { BackgroundColor3 = ROW, TextColor3 = TEXT }, 0.12) end)
+
+    S.msBoard = create("Frame", { Size = UDim2.new(1, -2, 1, -26), BackgroundColor3 = BG2, BackgroundTransparency = 0.2,
+        BorderSizePixel = 0, ZIndex = 7 }, S.panel)
+    corner(S.msBoard, 8)
+    local msp = Instance.new("UIPadding", S.msBoard)
+    msp.PaddingTop, msp.PaddingBottom = UDim.new(0, 4), UDim.new(0, 4)
+    msp.PaddingLeft, msp.PaddingRight = UDim.new(0, 4), UDim.new(0, 4)
+    local msg = Instance.new("UIGridLayout", S.msBoard)
+    msg.CellSize = UDim2.new(1 / MS_COLS, -3, 1 / MS_ROWS, -3)
+    msg.CellPadding = UDim2.fromOffset(3, 3)
+
+    for y = 1, MS_ROWS do
+        S.msCells[y] = {}
+        for x = 1, MS_COLS do
+            local b = create("TextButton", { BackgroundColor3 = ROW, BackgroundTransparency = 0.05, BorderSizePixel = 0,
+                AutoButtonColor = false, Font = Enum.Font.GothamBlack, TextSize = 13, Text = "", TextColor3 = TEXT, ZIndex = 8 }, S.msBoard)
+            corner(b, 5)
+            local d = create("Frame", { Size = UDim2.fromScale(0.34, 0.34), Position = UDim2.fromScale(0.5, 0.5),
+                AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = BAD, BorderSizePixel = 0, Visible = false, ZIndex = 9 }, b)
+            corner(d, 999)
+            local c = { btn = b, dot = d, x = x, y = y, mine = false, num = 0, revealed = false, flagged = false }
+            S.msCells[y][x] = c
+            b.InputBegan:Connect(function(i)
+                if S.msOver then return end
+                if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+                    msReveal(c)
+                elseif i.UserInputType == Enum.UserInputType.MouseButton2 then
+                    msFlag(c)
+                end
+            end)
+            b.MouseEnter:Connect(function()
+                if not c.revealed then tween(b, { BackgroundColor3 = ROW:Lerp(WHITE, 0.12) }, 0.1) end
+            end)
+            b.MouseLeave:Connect(function()
+                if not c.revealed then tween(b, { BackgroundColor3 = ROW }, 0.12) end
+            end)
+        end
+    end
+    msReset()
 
     -- Прочее
     S.panel = S.pages.misc
@@ -1995,7 +1970,7 @@ local function build()
         for _, n in ipairs({ "SleepEnforce", "SleepMove", "SleepDash", "SleepCap", "SleepCam", "SleepFov" }) do
             pcall(function() RunS:UnbindFromRenderStep(n) end)
         end
-        for _, n in ipairs({ "SleepMenu", "SleepHook", "SleepThird", "SleepDash" }) do pcall(function() CAS:UnbindAction(n) end) end
+        for _, n in ipairs({ "SleepMenu", "SleepThird", "SleepDash" }) do pcall(function() CAS:UnbindAction(n) end) end
         pcall(saveNow)
         pcall(espClear)
         if S.ourSky then pcall(function() S.ourSky:Destroy() end) end
@@ -2022,45 +1997,6 @@ pcall(function()
         setCam(not S.camOn) return Enum.ContextActionResult.Sink
     end, false, Enum.ContextActionPriority.High.Value, Enum.KeyCode.X)
 end)
-local function bindHookKey()
-    pcall(function() CAS:UnbindAction("SleepHook") end)
-    pcall(function()
-        CAS:BindActionAtPriority("SleepHook", function(_, state)
-            if state ~= Enum.UserInputState.Begin or UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
-            startUnhook() return Enum.ContextActionResult.Sink
-        end, false, Enum.ContextActionPriority.High.Value, S.hookKey)
-    end)
-end
-bindHookKey()
-
-local snKeys = {
-    [Enum.KeyCode.Up] = Vector2.new(0, -1), [Enum.KeyCode.W] = Vector2.new(0, -1),
-    [Enum.KeyCode.Down] = Vector2.new(0, 1), [Enum.KeyCode.S] = Vector2.new(0, 1),
-    [Enum.KeyCode.Left] = Vector2.new(-1, 0), [Enum.KeyCode.A] = Vector2.new(-1, 0),
-    [Enum.KeyCode.Right] = Vector2.new(1, 0), [Enum.KeyCode.D] = Vector2.new(1, 0),
-}
-track(UIS.InputBegan:Connect(function(input, gp)
-    if gp or UIS:GetFocusedTextBox() then return end
-    if not S.open or S.activeTab ~= "snake" then return end
-    local d = snKeys[input.KeyCode]
-    if d then
-        if not (d.X == -S.snDir.X and d.Y == -S.snDir.Y) then S.snNext = d end
-        if S.snOver then snStart() end
-    elseif input.KeyCode == Enum.KeyCode.Space and S.snOver then snStart() end
-end))
-
--- авто-крюк
-task.spawn(function()
-    local wasHooked = false
-    while true do
-        task.wait(0.3)
-        if S.hookOn and S.hookAuto and not S.hookActive then
-            local h = isHooked()
-            if h and not wasHooked then task.delay(0.25, function() if S.hookOn and S.hookAuto then pcall(startUnhook) end end) end
-            wasHooked = h
-        else wasHooked = isHooked() end
-    end
-end)
 
 --===================== применение сохранения =====================
 if S.cfg then
@@ -2068,8 +2004,6 @@ if S.cfg then
         local c = S.cfg
         pcall(function()
             if type(c.dashKey) == "string" and Enum.KeyCode[c.dashKey] then S.dashKey = Enum.KeyCode[c.dashKey] end
-            if type(c.hookKey) == "string" and Enum.KeyCode[c.hookKey] then S.hookKey = Enum.KeyCode[c.hookKey] bindHookKey() end
-            if type(c.hookAuto) == "boolean" then S.hookAuto = c.hookAuto end
             if type(c.dashDist) == "number" then S.dashDist = c.dashDist end
             if type(c.dashCool) == "number" then S.dashCool = c.dashCool end
             if type(c.spinSpeed) == "number" then S.spinSpeed = c.spinSpeed end
@@ -2077,7 +2011,6 @@ if S.cfg then
             if type(c.camSens) == "number" then S.camSens = c.camSens / 1000 end
             if type(c.espFill) == "number" then S.espFill = c.espFill end
             if type(c.espOutline) == "boolean" then S.espOutline = c.espOutline end
-            if type(c.snBest) == "number" then S.snBest = c.snBest end
             if type(c.fov) == "number" then S.fovOffset = c.fov end
             if type(c.cap) == "number" then setCap(c.cap) end
             if type(c.hudX) == "number" and type(c.hudY) == "number" then
