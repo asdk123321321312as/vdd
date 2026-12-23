@@ -1,7 +1,6 @@
---[[  Sleepscript VD  ·  single file
-  Z — меню      X — третье лицо      Q — дэш
-  Палитра: белый / голубой.  Всё в одном файле.
-]]
+
+
+local VERSION = "1.9.3"
 
 --===================== фатал =====================
 local function showFatal(msg)
@@ -53,6 +52,7 @@ local RunS = ref(game:GetService("RunService"))
 local CAS = ref(game:GetService("ContextActionService"))
 local Stats = ref(game:GetService("Stats"))
 local RS = ref(game:GetService("ReplicatedStorage"))
+local VIM = ref(game:GetService("VirtualInputManager"))
 local WS = ref(workspace)
 local LP = Players.LocalPlayer
 local t0 = 0
@@ -105,7 +105,10 @@ local S = {
     dashActive = false, dashT = 0, dashDur = 0.14, dashSpeed = 0, dashLeft = 0, dashDir = nil,
     dashCapturing = false,
 
-    spinOn = false, spinSpeed = 720, spinYaw = 0,
+    spinOn = false, spinSpeed = 720, autoRotSaved = nil, lastHp = nil,
+
+    vacOn = false, vacOnlyItems = true, vacRadius = 18, vacPower = 60, vacKey = Enum.KeyCode.V,
+    vacList = {}, vacBurst = 0, vacAcc = 0, vacAt = 0,
 
     espOn = false, espCat = { player = true, killer = true, pallet = true, window = true },
     espColor = { player = CYCLE[1], killer = CYCLE[4], pallet = CYCLE[6], window = CYCLE[2] },
@@ -121,6 +124,7 @@ local S = {
     matSaved = setmetatable({}, { __mode = "k" }),
 
     parryOn = false, parryRange = 14, parryDelay = 0.08, parryCool = 0.35, parryCd = 0, parrySpam = false,
+    parryAggro = true,
 
     hudOn = false, hudFrame = nil, hudFps = nil, hudPing = nil, hudPos = nil,
     protectParts = false, godHealth = false, healthGuard = false,
@@ -140,13 +144,29 @@ S.charMode = setmetatable({}, { __mode = "k" })
 S.cmTries = setmetatable({}, { __mode = "k" })
 S.savedCharMesh = setmetatable({}, { __mode = "k" })
 
+--===================== общие хелперы (объявлены заранее) =====================
+local function tween(o, props, t, style, dir)
+    TweenS:Create(o, TweenInfo.new(t or 0.16, style or Enum.EasingStyle.Quart, dir or Enum.EasingDirection.Out), props):Play()
+end
+local function status(text, color)
+    if not S.statusLabel then return end
+    S.statusToken = S.statusToken + 1
+    local token = S.statusToken
+    S.statusLabel.Text = text
+    S.statusLabel.TextColor3 = color or ACCENT2
+    tween(S.statusLabel, { TextTransparency = 0 }, 0.1)
+    task.delay(1.8, function() if S.statusToken == token then tween(S.statusLabel, { TextTransparency = 1 }, 0.4) end end)
+end
+local doParry = function() end
+
 local HAZ = { "kill", "damage", "dmg", "hurt", "lava", "spike", "saw", "trap", "hazard", "death", "die",
     "void", "poison", "acid", "burn", "crush", "checkpoint", "respawn", "reset", "teleport", "killbrick" }
 
 local TABS = {
     { id = "look", label = "Внеш" }, { id = "esp", label = "ESP" }, { id = "move", label = "Движ" },
     { id = "cam", label = "Кам" }, { id = "sky", label = "Небо" }, { id = "fps", label = "FPS" },
-    { id = "parry", label = "Парри" }, { id = "mines", label = "Сапёр" }, { id = "misc", label = "Проч" },
+    { id = "parry", label = "Парри" }, { id = "vac", label = "Вакуум" }, { id = "mines", label = "Сапёр" },
+    { id = "misc", label = "Проч" },
 }
 
 --===================== сохранение =====================
@@ -163,7 +183,9 @@ local function saveNow()
         partsOff = S.partsOff, texOff = S.texOff, cap = S.cap, fov = S.fovOffset, third = S.camOn,
         hudOn = S.hudOn, hudX = S.hudPos and S.hudPos.X or nil, hudY = S.hudPos and S.hudPos.Y or nil,
         protect = S.protectParts, godHealth = S.godHealth, fb = S.fbOn,
-        parryOn = S.parryOn,
+        parryOn = S.parryOn, parryAggro = S.parryAggro,
+        vacOn = S.vacOn, vacKey = S.vacKey.Name, vacRadius = S.vacRadius, vacPower = S.vacPower,
+        vacOnly = S.vacOnlyItems,
     }
     local ok, data = pcall(function() return game:GetService("HttpService"):JSONEncode(c) end)
     if not ok or not data then return false end
@@ -458,9 +480,10 @@ local function moveStep(dt)
             end
         end
     end
+    -- крутилка: доворот от текущего CFrame, позиция не сбрасывается, движение сохраняется
     if S.spinOn and not S.dashActive then
-        S.spinYaw = (S.spinYaw + math.rad(S.spinSpeed) * dt) % (math.pi * 2)
-        pcall(function() root.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, S.spinYaw, 0) end)
+        local d = math.rad(S.spinSpeed) * dt
+        if d ~= 0 then pcall(function() root.CFrame = root.CFrame * CFrame.Angles(0, d, 0) end) end
     end
 end
 if not pcall(function() RunS:BindToRenderStep("SleepMove", Enum.RenderPriority.Last.Value - 3, moveStep) end) then
@@ -468,7 +491,7 @@ if not pcall(function() RunS:BindToRenderStep("SleepMove", Enum.RenderPriority.L
 end
 
 --===================== дэш =====================
--- направление берём строго от камеры: MoveDirection в этой игре приходит инвертированным
+-- направление строго от камеры: MoveDirection в этой игре приходит инвертированным
 local function dashDir()
     local cam = WS.CurrentCamera
     if not cam then return nil end
@@ -950,9 +973,14 @@ local function watchChar(char)
     local hum = char:FindFirstChildOfClass("Humanoid")
     if hum then
         if CONFIG.turnFix then S.baseSpeed = hum.WalkSpeed watchSpeed(hum) end
+        if S.spinOn then pcall(function() hum.AutoRotate = false end) end
+        S.lastHp = hum.Health
         track(hum:GetPropertyChangedSignal("Health"):Connect(function()
+            local hp = hum.Health
+            if S.parryOn and hp > 0 and S.lastHp and hp < S.lastHp then pcall(doParry) end
+            S.lastHp = hp
             if not S.godHealth or S.healthGuard then return end
-            if hum.Health < hum.MaxHealth then
+            if hp < hum.MaxHealth then
                 S.healthGuard = true pcall(function() hum.Health = hum.MaxHealth end) S.healthGuard = false
             end
         end))
@@ -1141,6 +1169,7 @@ local function findRemotes(keys, ttl)
     return S.remCache
 end
 local PARRY_REM = { "parry", "block", "guard", "counter", "deflect" }
+local PARRY_ATK = { "attack", "swing", "slash", "stab", "hit" }
 local function guiButtons(keys)
     local out = {}
     local pg = LP:FindFirstChild("PlayerGui")
@@ -1173,7 +1202,16 @@ local function fireRemotes(keys)
         end
     end
 end
-local function doParry()
+local function leftClick()
+    local cam = WS.CurrentCamera
+    local vp = cam and cam.ViewportSize
+    if not vp then return end
+    pcall(function()
+        VIM:SendMouseButtonEvent(vp.X / 2, vp.Y / 2, 0, true, game, 0)
+        VIM:SendMouseButtonEvent(vp.X / 2, vp.Y / 2, 0, false, game, 0)
+    end)
+end
+function doParry()
     if os.clock() < S.parryCd then return end
     S.parryCd = os.clock() + S.parryCool
     local c = LP.Character
@@ -1181,15 +1219,20 @@ local function doParry()
     local tool = c:FindFirstChildWhichIsA("Tool")
     if tool then pcall(function() tool:Activate() end) end
     fireRemotes(PARRY_REM)
+    if S.parryAggro then fireRemotes(PARRY_ATK) end
     for _, b in ipairs(guiButtons(PARRY_REM)) do clickBtn(b) end
+    leftClick()
 end
 task.spawn(function()
     while true do
-        task.wait(0.05)
-        if S.parryOn and S.parrySpam then
+        task.wait(0.03)
+        if S.parryOn then
             local kr = killerRoot()
             local _, root = speedHum()
-            if kr and root and (kr.Position - root.Position).Magnitude <= S.parryRange then pcall(doParry) end
+            if kr and root then
+                local d = (kr.Position - root.Position).Magnitude
+                if d <= S.parryRange and (S.parrySpam or d <= S.parryRange * 0.75) then pcall(doParry) end
+            end
         end
     end
 end)
@@ -1202,7 +1245,7 @@ local function hookAnims(p)
         if not anim or parryAnims[p] then return end
         parryAnims[p] = true
         track(anim.AnimationPlayed:Connect(function(tr)
-            if not S.parryOn or S.parrySpam or p ~= killerPlr() then return end
+            if not S.parryOn or p ~= killerPlr() then return end
             local nm = tostring(tr.Name or ""):lower()
             local id = tostring(tr.Animation and tr.Animation.AnimationId or ""):lower()
             if nm:find("slash") or nm:find("attack") or nm:find("stab") or nm:find("swing") or nm:find("lunge") or nm:find("swipe")
@@ -1215,6 +1258,76 @@ end
 for _, p in ipairs(Players:GetPlayers()) do if p ~= LP then hookAnims(p) end end
 track(Players.PlayerAdded:Connect(hookAnims))
 
+--===================== вакуум =====================
+local VAC_KEYS = { "item", "tool", "pickup", "coin", "key", "medkit", "battery", "flash", "bandage", "scrap",
+    "loot", "crate", "box", "предмет", "аптеч", "ключ", "фонар" }
+local function vacMatch(d)
+    if not S.vacOnlyItems then return true end
+    local n = d.Name:lower()
+    for i = 1, #VAC_KEYS do if n:find(VAC_KEYS[i], 1, true) then return true end end
+    return false
+end
+local function vacScan()
+    table.clear(S.vacList)
+    local _, root = speedHum()
+    if not root then return end
+    local r = S.vacRadius
+    local own = LP.Character
+    local n = 0
+    for _, d in ipairs(WS:GetDescendants()) do
+        if d:IsA("BasePart") and not d.Anchored then
+            if not (own and d:IsDescendantOf(own)) then
+                local ok = (d.Position - root.Position).Magnitude <= r
+                if ok and d.Parent and d.Parent:IsA("Tool") then ok = true end
+                if ok and vacMatch(d) then
+                    table.insert(S.vacList, d)
+                    n = n + 1
+                    if n > 320 then break end
+                end
+            end
+        end
+    end
+end
+task.spawn(function()
+    while true do
+        local dt = task.wait()
+        if S.vacOn or S.vacBurst > 0 then
+            S.vacAcc = S.vacAcc + dt
+            if S.vacAcc >= 0.25 then S.vacAcc = 0 pcall(vacScan) end
+            local _, root = speedHum()
+            if root then
+                for i = 1, #S.vacList do
+                    local d = S.vacList[i]
+                    if d and d.Parent then
+                        local dir = root.Position - d.Position
+                        local dist = dir.Magnitude
+                        if dist > 2 then
+                            local power = math.min(S.vacPower, dist * 10)
+                            pcall(function()
+                                d.AssemblyLinearVelocity = dir.Unit * power + Vector3.new(0, 4, 0)
+                            end)
+                        end
+                    end
+                end
+            end
+        end
+        if S.vacBurst > 0 then S.vacBurst = S.vacBurst - dt end
+    end
+end)
+local function bindVac()
+    pcall(function() CAS:UnbindAction("SleepVac") end)
+    pcall(function()
+        CAS:BindActionAtPriority("SleepVac", function(_, state, input)
+            if state ~= Enum.UserInputState.Begin then return Enum.ContextActionResult.Pass end
+            if S.dashCapturing or UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
+            if input and input.KeyCode ~= S.vacKey then return Enum.ContextActionResult.Pass end
+            S.vacOn = not S.vacOn
+            status(S.vacOn and "вакуум вкл" or "вакуум выкл")
+            return Enum.ContextActionResult.Sink
+        end, false, Enum.ContextActionPriority.High.Value, S.vacKey)
+    end)
+end
+
 --===================== GUI утилиты =====================
 local W_SHELL, H_SHELL = 500, 340
 local H_SHELL_BIG = 566
@@ -1226,9 +1339,6 @@ local function create(cls, props, parent)
 end
 local function corner(o, r)
     local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, r) c.Parent = o
-end
-local function tween(o, props, t, style, dir)
-    TweenS:Create(o, TweenInfo.new(t or 0.16, style or Enum.EasingStyle.Quart, dir or Enum.EasingDirection.Out), props):Play()
 end
 local function stroke(o, a, b, thick)
     local s = Instance.new("UIStroke", o)
@@ -1244,15 +1354,6 @@ local function ripple(parent)
     corner(r, 999)
     tween(r, { Size = UDim2.fromOffset(170, 170), Position = UDim2.new(0.5, -85, 0.5, -85), BackgroundTransparency = 1 }, 0.42)
     task.delay(0.46, function() pcall(function() r:Destroy() end) end)
-end
-local function status(text, color)
-    if not S.statusLabel then return end
-    S.statusToken = S.statusToken + 1
-    local token = S.statusToken
-    S.statusLabel.Text = text
-    S.statusLabel.TextColor3 = color or ACCENT2
-    tween(S.statusLabel, { TextTransparency = 0 }, 0.1)
-    task.delay(1.8, function() if S.statusToken == token then tween(S.statusLabel, { TextTransparency = 1 }, 0.4) end end)
 end
 local function section(text)
     local f = create("Frame", { Size = UDim2.new(1, -2, 0, 14), BackgroundTransparency = 1, ZIndex = 7 }, S.panel)
@@ -1696,6 +1797,8 @@ local function build()
     end)
     create("TextLabel", { Position = UDim2.fromOffset(30, 11), Size = UDim2.fromOffset(300, 24), BackgroundTransparency = 1,
         Text = "SLEEPSCRIPT", TextColor3 = TEXT, TextSize = 15, Font = Enum.Font.GothamBold, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 9 }, head)
+    create("TextLabel", { Position = UDim2.fromOffset(133, 15), Size = UDim2.fromOffset(60, 16), BackgroundTransparency = 1,
+        Text = "v" .. VERSION, TextColor3 = SUB, TextSize = 10, Font = Enum.Font.GothamBold, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 9 }, head)
     local close = create("TextButton", { Size = UDim2.fromOffset(26, 26), Position = UDim2.new(1, -36, 0, 9), BackgroundColor3 = ROW,
         BackgroundTransparency = 0.1, Text = "×", TextColor3 = TEXT, TextSize = 16, Font = Enum.Font.GothamBold, AutoButtonColor = false, ZIndex = 9 }, head)
     corner(close, 8)
@@ -1737,11 +1840,11 @@ local function build()
     end
 
     local foot = create("Frame", { Size = UDim2.new(1, -16, 0, 12), Position = UDim2.new(0, 8, 1, -16), BackgroundTransparency = 1, ZIndex = 8 }, shell)
-    S.statusLabel = create("TextLabel", { Size = UDim2.new(1, -160, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBold,
+    S.statusLabel = create("TextLabel", { Size = UDim2.new(1, -200, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBold,
         TextSize = 8, TextColor3 = ACCENT2, TextXAlignment = Enum.TextXAlignment.Left, TextTransparency = 1, Text = "" }, foot)
-    create("TextLabel", { Size = UDim2.fromOffset(156, 12), Position = UDim2.new(1, -156, 0, 0), BackgroundTransparency = 1,
+    create("TextLabel", { Size = UDim2.fromOffset(196, 12), Position = UDim2.new(1, -196, 0, 0), BackgroundTransparency = 1,
         Font = Enum.Font.GothamBold, TextSize = 8, TextColor3 = SUB, TextXAlignment = Enum.TextXAlignment.Right,
-        Text = "Z меню · X камера · Q дэш" }, foot)
+        Text = "v" .. VERSION .. " · Z меню · X кам · Q дэш · V вакуум" }, foot)
 
     -- Внеш
     S.panel = S.pages.look
@@ -1791,7 +1894,18 @@ local function build()
     section("ПОВОРОТЫ")
     row("Убрать замедление в поворотах", CONFIG.turnFix, function(v) setTurnFix(v) status(v and "штраф поворота снят" or "штраф поворота обычный") end)
     section("КРУТИЛКА")
-    row("Крутилка", S.spinOn, function(v) S.spinOn = v status(v and "крутилка вкл" or "крутилка выкл") end)
+    row("Крутилка", S.spinOn, function(v)
+        S.spinOn = v
+        local hum = speedHum()
+        if v then
+            if hum then S.autoRotSaved = hum.AutoRotate pcall(function() hum.AutoRotate = false end) end
+            status("крутилка вкл")
+        else
+            if hum and S.autoRotSaved ~= nil then pcall(function() hum.AutoRotate = S.autoRotSaved end) end
+            S.autoRotSaved = nil
+            status("крутилка выкл")
+        end
+    end)
     slider("Градусов в секунду", 90, 2000, S.spinSpeed, function(v) S.spinSpeed = v end, 10)
     section("ДЭШ")
     row("Дэш", S.dashOn, function(v) S.dashOn = v S.dashActive = false bindDash() status(v and "дэш вкл" or "дэш выкл") end)
@@ -1860,6 +1974,7 @@ local function build()
     S.panel = S.pages.parry
     section("AUTO PARRY DAGGER")
     row("Авто-парри", S.parryOn, function(v) S.parryOn = v status(v and "парри вкл" or "парри выкл") end)
+    row("Агрессия (атака тоже)", S.parryAggro, function(v) S.parryAggro = v end, 28)
     row("Режим спама", S.parrySpam, function(v) S.parrySpam = v end, 28)
     slider("Дистанция", 4, 30, S.parryRange, function(v) S.parryRange = v end, 1)
     slider("Задержка по анимации", 0, 0.4, S.parryDelay, function(v) S.parryDelay = v end, 0.01,
@@ -1867,6 +1982,19 @@ local function build()
     slider("Перезарядка", 0.1, 1, S.parryCool, function(v) S.parryCool = v end, 0.05,
         function(v) return string.format("%.2f", v) .. "с" end)
     button("Парри сейчас", function() doParry() status("парри") end, true)
+
+    -- Вакуум
+    S.panel = S.pages.vac
+    section("ВАКУУМ")
+    row("Вакуум (V)", S.vacOn, function(v) S.vacOn = v status(v and "вакуум вкл" or "вакуум выкл") end)
+    row("Только предметы", S.vacOnlyItems, function(v) S.vacOnlyItems = v table.clear(S.vacList) end, 28)
+    slider("Радиус", 6, 40, S.vacRadius, function(v) S.vacRadius = v end, 1)
+    slider("Сила", 10, 120, S.vacPower, function(v) S.vacPower = v end, 5)
+    local vkBtn = button("Клавиша: " .. S.vacKey.Name, function()
+        status("нажми клавишу")
+        captureKey(function(k) S.vacKey = k vkBtn.Text = "Клавиша: " .. k.Name bindVac() pcall(queueSave) end)
+    end)
+    button("Стянуть сейчас", function() S.vacBurst = 1.5 status("рывок вакуума") end, true)
 
     -- Сапёр
     S.panel = S.pages.mines
@@ -1970,7 +2098,7 @@ local function build()
         for _, n in ipairs({ "SleepEnforce", "SleepMove", "SleepDash", "SleepCap", "SleepCam", "SleepFov" }) do
             pcall(function() RunS:UnbindFromRenderStep(n) end)
         end
-        for _, n in ipairs({ "SleepMenu", "SleepThird", "SleepDash" }) do pcall(function() CAS:UnbindAction(n) end) end
+        for _, n in ipairs({ "SleepMenu", "SleepThird", "SleepDash", "SleepVac" }) do pcall(function() CAS:UnbindAction(n) end) end
         pcall(saveNow)
         pcall(espClear)
         if S.ourSky then pcall(function() S.ourSky:Destroy() end) end
@@ -1997,6 +2125,7 @@ pcall(function()
         setCam(not S.camOn) return Enum.ContextActionResult.Sink
     end, false, Enum.ContextActionPriority.High.Value, Enum.KeyCode.X)
 end)
+bindVac()
 
 --===================== применение сохранения =====================
 if S.cfg then
@@ -2004,6 +2133,7 @@ if S.cfg then
         local c = S.cfg
         pcall(function()
             if type(c.dashKey) == "string" and Enum.KeyCode[c.dashKey] then S.dashKey = Enum.KeyCode[c.dashKey] end
+            if type(c.vacKey) == "string" and Enum.KeyCode[c.vacKey] then S.vacKey = Enum.KeyCode[c.vacKey] bindVac() end
             if type(c.dashDist) == "number" then S.dashDist = c.dashDist end
             if type(c.dashCool) == "number" then S.dashCool = c.dashCool end
             if type(c.spinSpeed) == "number" then S.spinSpeed = c.spinSpeed end
@@ -2013,6 +2143,10 @@ if S.cfg then
             if type(c.espOutline) == "boolean" then S.espOutline = c.espOutline end
             if type(c.fov) == "number" then S.fovOffset = c.fov end
             if type(c.cap) == "number" then setCap(c.cap) end
+            if type(c.vacRadius) == "number" then S.vacRadius = c.vacRadius end
+            if type(c.vacPower) == "number" then S.vacPower = c.vacPower end
+            if type(c.vacOnly) == "boolean" then S.vacOnlyItems = c.vacOnly end
+            if c.parryAggro == false then S.parryAggro = false end
             if type(c.hudX) == "number" and type(c.hudY) == "number" then
                 S.hudPos = Vector2.new(c.hudX, c.hudY)
                 if S.hudFrame then S.hudFrame.Position = UDim2.fromOffset(c.hudX, c.hudY) end
@@ -2024,8 +2158,13 @@ if S.cfg then
             if c.godHealth then S.godHealth = true end
             if c.hudOn then setHud(true) end
             if c.third then setCam(true) end
-            if c.spinOn then S.spinOn = true end
+            if c.spinOn then
+                S.spinOn = true
+                local hum = speedHum()
+                if hum then S.autoRotSaved = hum.AutoRotate pcall(function() hum.AutoRotate = false end) end
+            end
             if c.dashOn then S.dashOn = true bindDash() end
+            if c.vacOn then S.vacOn = true end
             if c.espOn then setEsp(true) end
             if c.boost then S.boost = true syncFps() end
             if c.fb then setFullbright(true) end
@@ -2037,7 +2176,7 @@ end
 pcall(getFolder)
 task.wait(1.2)
 pcall(enforce)
-print("[Sleep] готово")
+print("[Sleep] готово v" .. VERSION)
 
 end, function(e)
     local tb = ""
