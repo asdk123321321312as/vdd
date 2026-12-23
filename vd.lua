@@ -1,9 +1,9 @@
---[[  Sleepscript VD  ·  v1.9.6  ·  single file
-  Z — меню      Q — дэш      H — респавн      F — снятие с крюка
+--[[  Sleepscript VD  ·  v1.9.7  ·  single file
+  Z — меню      Q — дэш      H — респавн
   Палитра: белый / голубой.  Всё в одном файле.
 ]]
 
-local VERSION = "1.9.6"
+local VERSION = "1.9.7"
 
 --===================== фатал =====================
 local function showFatal(msg)
@@ -108,7 +108,7 @@ local S = {
     dashActive = false, dashT = 0, dashDur = 0.14, dashSpeed = 0, dashLeft = 0, dashDir = nil,
     dashCapturing = false,
 
-    spinOn = false, spinSpeed = 720, autoRotSaved = nil, spinCF = nil, lastHp = nil,
+    spinOn = false, spinSpeed = 720, spinCF = nil, lastHp = nil,
     snapOn = false,
 
     espOn = false, espCat = { player = true, killer = true, pallet = true, window = true },
@@ -126,8 +126,6 @@ local S = {
 
     parryOn = false, parryRange = 14, parryDelay = 0.08, parryCool = 0.35, parryCd = 0, parrySpam = false,
     parryAggro = true,
-
-    hookOn = true, hookAuto = true, hookActive = false, hookKey = Enum.KeyCode.F,
 
     respawning = false, respCd = 0,
 
@@ -165,7 +163,6 @@ local function status(text, color)
     task.delay(1.8, function() if S.statusToken == token then tween(S.statusLabel, { TextTransparency = 1 }, 0.4) end end)
 end
 local doParry = function() end
-local startUnhook = function() end
 
 local HAZ = { "kill", "damage", "dmg", "hurt", "lava", "spike", "saw", "trap", "hazard", "death", "die",
     "void", "poison", "acid", "burn", "crush", "checkpoint", "respawn", "reset", "teleport", "killbrick" }
@@ -195,7 +192,6 @@ local function saveNow()
         hudOn = S.hudOn, hudX = S.hudPos and S.hudPos.X or nil, hudY = S.hudPos and S.hudPos.Y or nil,
         protect = S.protectParts, godHealth = S.godHealth, fb = S.fbOn,
         parryOn = S.parryOn, parryAggro = S.parryAggro,
-        hookOn = S.hookOn, hookAuto = S.hookAuto,
     }
     local ok, data = pcall(function() return game:GetService("HttpService"):JSONEncode(c) end)
     if not ok or not data then return false end
@@ -491,12 +487,12 @@ local function setSpin(on)
     S.spinOn = on
     local hum, root = speedHum()
     if on then
-        if hum then S.autoRotSaved = hum.AutoRotate pcall(function() hum.AutoRotate = false end) end
+        if hum then pcall(function() hum.AutoRotate = false end) end
         if root then pcall(buildSpin, root) end
     else
         if root then pcall(clearSpin, root) end
-        if hum and S.autoRotSaved ~= nil then pcall(function() hum.AutoRotate = S.autoRotSaved end) end
-        S.autoRotSaved, S.spinCF = nil, nil
+        if hum then pcall(function() hum.AutoRotate = true end) end
+        S.spinCF = nil
     end
 end
 local function yawTo(dir)
@@ -505,6 +501,8 @@ end
 local function moveStep(dt)
     local hum, root = speedHum()
     if not hum then return end
+    -- крутилка выключена, а поворот персонажа остался заблокированным -> возвращаем
+    if not S.spinOn and not hum.AutoRotate then pcall(function() hum.AutoRotate = true end) end
     if CONFIG.turnFix then
         if S.baseSpeed == nil then S.baseSpeed = hum.WalkSpeed end
         if S.baseSpeed > 0 then
@@ -986,6 +984,8 @@ local function watchChar(char)
         if S.spinOn then
             pcall(function() hum.AutoRotate = false end)
             if hum.RootPart then pcall(buildSpin, hum.RootPart) end
+        else
+            pcall(function() hum.AutoRotate = true end)
         end
         S.lastHp = hum.Health
         track(hum:GetPropertyChangedSignal("Health"):Connect(function()
@@ -1250,18 +1250,6 @@ local function fireRemotes(keys)
         end
     end
 end
-local function pressKey(k)
-    if keypress and keyrelease then
-        pcall(keypress, k) task.wait(0.04) pcall(keyrelease, k)
-        return true
-    end
-    pcall(function()
-        VIM:SendKeyEvent(true, k, false, game)
-        task.wait(0.04)
-        VIM:SendKeyEvent(false, k, false, game)
-    end)
-    return true
-end
 local function rightClick()
     local cam = WS.CurrentCamera
     local vp = cam and cam.ViewportSize
@@ -1275,7 +1263,6 @@ end
 local PARRY_REM = { "parry", "block", "guard", "counter", "deflect" }
 local PARRY_ATK = { "attack", "swing", "slash", "stab", "hit" }
 local RESPAWN_REM = { "respawn", "reset", "revive", "regenerate", "reload" }
-local HOOK_REM = { "unhook", "selfunhook", "self_unhook", "escape", "struggle", "breakfree", "break_free", "wriggle", "wiggle" }
 
 function doParry()
     if os.clock() < S.parryCd then return end
@@ -1323,97 +1310,6 @@ local function hookAnims(p)
 end
 for _, p in ipairs(Players:GetPlayers()) do if p ~= LP then hookAnims(p) end end
 track(Players.PlayerAdded:Connect(hookAnims))
-
---===================== снятие с крюка =====================
-local function isHooked()
-    local c = LP.Character
-    if not c then return false end
-    local root = c:FindFirstChild("HumanoidRootPart")
-    if not root then return false end
-    for _, a in ipairs({ "Hooked", "IsHooked", "OnHook", "hookStage", "HookStage", "hook" }) do
-        local v = c:GetAttribute(a) or root:GetAttribute(a)
-        if v == true then return true end
-        if type(v) == "number" and v > 0 then return true end
-    end
-    if #guiButtons({ "unhook", "struggle", "breakfree", "wiggle", "escape" }) > 0 then return true end
-    return root.Anchored
-end
-local function readCamp()
-    local c = LP.Character
-    local root = c and c:FindFirstChild("HumanoidRootPart")
-    for _, inst in ipairs({ c, root }) do
-        if inst then
-            for _, a in ipairs({ "Camp", "CampProgress", "AntiCamp", "camp", "campProgress" }) do
-                local v = inst:GetAttribute(a)
-                if type(v) == "number" then return v > 1 and v / 100 or v end
-            end
-        end
-    end
-    local pg = LP:FindFirstChild("PlayerGui")
-    if pg then
-        for _, d in ipairs(pg:GetDescendants()) do
-            if d:IsA("Frame") or d:IsA("ImageLabel") then
-                local nl = d.Name:lower()
-                if nl:find("camp") or nl:find("hook") or nl:find("progress") then
-                    local par = d.Parent
-                    if par and par:IsA("GuiObject") and par.AbsoluteSize.X > 4 then
-                        local rel = d.AbsoluteSize.X / par.AbsoluteSize.X
-                        if rel >= 0 and rel <= 1.05 then return math.clamp(rel, 0, 1) end
-                    end
-                    if d.Size.X.Scale > 0 and d.Size.X.Scale <= 1 then return d.Size.X.Scale end
-                end
-            end
-        end
-    end
-    return nil
-end
-function startUnhook()
-    if S.hookActive or not S.hookOn then return end
-    local c = LP.Character
-    local root = c and c:FindFirstChild("HumanoidRootPart")
-    if not root then return end
-    if not isHooked() then status("не на крюке", WARN) return end
-    S.hookActive = true
-    local saved = root.CFrame
-    local cam = WS.CurrentCamera
-    task.spawn(function()
-        local kr = killerRoot()
-        if kr then
-            pcall(function() root.CFrame = kr.CFrame * CFrame.new(0, -520, 0) end)
-            if cam then pcall(function() cam.CFrame = CFrame.lookAt(kr.Position + Vector3.new(0, 8, 14), kr.Position) end) end
-        end
-        local t0s = os.clock()
-        while S.hookActive and os.clock() - t0s < 20 do
-            local camp = readCamp()
-            if camp and camp >= 0.97 then break end
-            if not isHooked() then break end
-            task.wait(0.05)
-        end
-        for i = 1, 3 do
-            fireRemotes(HOOK_REM)
-            for _, b in ipairs(guiButtons({ "unhook", "struggle", "breakfree", "wiggle", "escape" })) do clickBtn(b) end
-            pressKey(Enum.KeyCode.Space)
-            task.wait(0.18)
-            if not isHooked() then break end
-        end
-        pcall(function() if root.Parent then root.CFrame = saved end end)
-        S.hookActive = false
-        status(isHooked() and "крюк: не снялся" or "снят с крюка", isHooked() and WARN or OKC)
-    end)
-end
-task.spawn(function()
-    local was = false
-    while true do
-        task.wait(0.3)
-        if S.hookOn and S.hookAuto and not S.hookActive then
-            local h = isHooked()
-            if h and not was then task.delay(0.2, function() if S.hookOn and S.hookAuto then pcall(startUnhook) end end) end
-            was = h
-        else
-            was = isHooked()
-        end
-    end
-end)
 
 --===================== респавн =====================
 local function doRespawn()
@@ -2019,11 +1915,11 @@ local function build()
     end
 
     local foot = create("Frame", { Size = UDim2.new(1, -16, 0, 12), Position = UDim2.new(0, 8, 1, -16), BackgroundTransparency = 1, ZIndex = 8 }, shell)
-    S.statusLabel = create("TextLabel", { Size = UDim2.new(1, -222, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBold,
+    S.statusLabel = create("TextLabel", { Size = UDim2.new(1, -200, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBold,
         TextSize = 8, TextColor3 = ACCENT2, TextXAlignment = Enum.TextXAlignment.Left, TextTransparency = 1, Text = "" }, foot)
-    create("TextLabel", { Size = UDim2.fromOffset(218, 12), Position = UDim2.new(1, -218, 0, 0), BackgroundTransparency = 1,
+    create("TextLabel", { Size = UDim2.fromOffset(196, 12), Position = UDim2.new(1, -196, 0, 0), BackgroundTransparency = 1,
         Font = Enum.Font.GothamBold, TextSize = 8, TextColor3 = SUB, TextXAlignment = Enum.TextXAlignment.Right,
-        Text = "v" .. VERSION .. " · Z меню · Q дэш · H респ · F крюк" }, foot)
+        Text = "v" .. VERSION .. " · Z меню · Q дэш · H респ" }, foot)
 
     -- Внеш
     S.panel = S.pages.look
@@ -2219,7 +2115,7 @@ local function build()
     S.pgBoard = create("Frame", { Size = UDim2.new(1, -2, 1, -26), BackgroundColor3 = BG2, BackgroundTransparency = 0.2,
         BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 7 }, S.panel)
     corner(S.pgBoard, 8)
-    local line = create("Frame", { Size = UDim2.new(0, 2, 1, -16), Position = UDim2.fromScale(0.5, 0.5),
+    create("Frame", { Size = UDim2.new(0, 2, 1, -16), Position = UDim2.fromScale(0.5, 0.5),
         AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = STROKE, BackgroundTransparency = 0.45, BorderSizePixel = 0, ZIndex = 8 }, S.pgBoard)
     S.pgPF = create("Frame", { Size = UDim2.fromScale(0.018, 0.18), Position = UDim2.fromScale(0.025, 0.5),
         AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = WHITE, BorderSizePixel = 0, ZIndex = 9 }, S.pgBoard)
@@ -2239,10 +2135,6 @@ local function build()
 
     -- Прочее
     S.panel = S.pages.misc
-    section("КРЮК")
-    row("Снятие с крюка (F)", S.hookOn, function(v) S.hookOn = v status(v and "крюк: вкл" or "крюк: выкл") end)
-    row("Авто при попадании", S.hookAuto, function(v) S.hookAuto = v end, 28)
-    button("Снять сейчас", function() startUnhook() end, true)
     section("СЕРВЕР")
     button("Респавн (H)", function() doRespawn() end, true)
     section("HUD")
@@ -2278,7 +2170,7 @@ local function build()
         for _, n in ipairs({ "SleepEnforce", "SleepMove", "SleepDash", "SleepCap", "SleepFov" }) do
             pcall(function() RunS:UnbindFromRenderStep(n) end)
         end
-        for _, n in ipairs({ "SleepMenu", "SleepDash", "SleepRespawn", "SleepHook" }) do pcall(function() CAS:UnbindAction(n) end) end
+        for _, n in ipairs({ "SleepMenu", "SleepDash", "SleepRespawn" }) do pcall(function() CAS:UnbindAction(n) end) end
         pcall(espClear)
         if S.ourSky then pcall(function() S.ourSky:Destroy() end) end
         if S.partsFolder then for _, o in ipairs(S.partsFolder:GetChildren()) do pcall(function() o:Destroy() end) end end
@@ -2303,12 +2195,6 @@ pcall(function()
         if state ~= Enum.UserInputState.Begin or UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
         doRespawn() return Enum.ContextActionResult.Sink
     end, false, Enum.ContextActionPriority.High.Value, Enum.KeyCode.H)
-end)
-pcall(function()
-    CAS:BindActionAtPriority("SleepHook", function(_, state)
-        if state ~= Enum.UserInputState.Begin or UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
-        startUnhook() return Enum.ContextActionResult.Sink
-    end, false, Enum.ContextActionPriority.High.Value, S.hookKey)
 end)
 
 --===================== применение сохранения =====================
@@ -2337,8 +2223,6 @@ if S.cfg then
             end
             if c.parryAggro == false then S.parryAggro = false end
             if c.snapOn then S.snapOn = true end
-            if c.hookOn == false then S.hookOn = false end
-            if c.hookAuto == false then S.hookAuto = false end
             if type(c.hudX) == "number" and type(c.hudY) == "number" then
                 S.hudPos = Vector2.new(c.hudX, c.hudY)
                 if S.hudFrame then S.hudFrame.Position = UDim2.fromOffset(c.hudX, c.hudY) end
