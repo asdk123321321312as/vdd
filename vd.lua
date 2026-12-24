@@ -1,4 +1,4 @@
-local VERSION = "3.0.0"
+local VERSION = "3.1.0"
 
 --===================== фатал =====================
 local function showFatal(msg)
@@ -124,6 +124,9 @@ local S = {
     parryAggro = true, parryLmb = false, parryRing = true, parryCapturing = false,
     ringAt = 0, ringY = nil,
 
+    windOn = true, windSound = true, windRange = 30, windScreen = nil, windDist = nil,
+    windUntil = 0, beepAt = 0,
+
     healBusy = false, autoHeal = false,
 
     hudOn = false, hudFrame = nil, hudFps = nil, hudPing = nil, hudPos = nil,
@@ -195,6 +198,7 @@ local function saveNow()
         parryOn = S.parryOn, parryAggro = S.parryAggro, parrySpam = S.parrySpam, parryLmb = S.parryLmb,
         parryKey = S.parryKey.Name, parryRing = S.parryRing,
         parryRange = S.parryRange, parryDelay = S.parryDelay, parryCool = S.parryCool,
+        windOn = S.windOn, windSound = S.windSound, windRange = S.windRange,
         autoHeal = S.autoHeal,
     }
     local ok, data = pcall(function() return game:GetService("HttpService"):JSONEncode(c) end)
@@ -1288,7 +1292,6 @@ local function distToRoot(r)
     if not r or not mine then return math.huge end
     return (r.Position - mine.Position).Magnitude
 end
--- цель зоны: убийца, если известен, иначе ближайший вооружённый
 local function zoneTarget()
     local _, mine = speedHum()
     if not mine then return nil, math.huge end
@@ -1311,7 +1314,155 @@ local function zoneTarget()
     return best, bd
 end
 
--- круг радиуса на земле
+--===================== индикатор замаха =====================
+local windData = setmetatable({}, { __mode = "k" })
+
+local function windShow(plr, dur)
+    local c = plr.Character
+    local head = c and (c:FindFirstChild("Head") or c:FindFirstChild("HumanoidRootPart"))
+    if not head then return end
+    local e = windData[plr]
+    if not e or not e.bb or not e.bb.Parent then
+        local bb = Instance.new("BillboardGui")
+        bb.Name = "SleepWind"
+        bb.Size = UDim2.fromOffset(92, 30)
+        bb.StudsOffset = Vector3.new(0, 2.7, 0)
+        bb.AlwaysOnTop = true
+        bb.MaxDistance = 140
+        bb.LightInfluence = 0
+        bb.Adornee = head
+        bb.Parent = head
+        local box = Instance.new("Frame", bb)
+        box.Size = UDim2.fromScale(1, 1)
+        box.BackgroundColor3 = Color3.fromRGB(14, 8, 10)
+        box.BackgroundTransparency = 0.25
+        box.BorderSizePixel = 0
+        Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
+        local st = Instance.new("UIStroke", box)
+        st.Color = BAD
+        st.Thickness = 1.5
+        st.Transparency = 0.1
+        local t = Instance.new("TextLabel", box)
+        t.Size = UDim2.new(1, 0, 0, 16)
+        t.Position = UDim2.fromOffset(0, 2)
+        t.BackgroundTransparency = 1
+        t.Font = Enum.Font.GothamBlack
+        t.TextSize = 11
+        t.TextColor3 = BAD
+        t.Text = "ЗАМАХ"
+        local bar = Instance.new("Frame", box)
+        bar.Size = UDim2.new(1, -12, 0, 4)
+        bar.Position = UDim2.new(0, 6, 1, -7)
+        bar.BackgroundColor3 = OFF
+        bar.BorderSizePixel = 0
+        Instance.new("UICorner", bar).CornerRadius = UDim.new(999, 0)
+        local fill = Instance.new("Frame", bar)
+        fill.Size = UDim2.fromScale(0, 1)
+        fill.BackgroundColor3 = BAD
+        fill.BorderSizePixel = 0
+        Instance.new("UICorner", fill).CornerRadius = UDim.new(999, 0)
+        e = { bb = bb, fill = fill, box = box }
+        windData[plr] = e
+    else
+        if e.bb.Parent ~= head then e.bb.Parent = head end
+        e.bb.Adornee = head
+    end
+    local d = math.clamp(dur or 0.45, 0.2, 1.4)
+    e.untilT = os.clock() + d
+    e.total = d
+    e.bb.Enabled = true
+end
+
+local function windBeep()
+    if not S.windSound or not S.gui then return end
+    local s = Instance.new("Sound")
+    s.SoundId = "rbxasset://sounds/electronicpingshort.wav"
+    s.Volume = 0.5
+    s.PlaybackSpeed = 1.35
+    s.Parent = S.gui
+    pcall(function() s:Play() end)
+    task.delay(1.2, function() pcall(function() s:Destroy() end) end)
+end
+
+local function windScreenShow(d)
+    if not S.gui then return end
+    if not S.windScreen then
+        local f = Instance.new("Frame")
+        f.AnchorPoint = Vector2.new(0.5, 1)
+        f.Position = UDim2.new(0.5, 0, 1, -108)
+        f.Size = UDim2.fromOffset(148, 32)
+        f.BackgroundColor3 = Color3.fromRGB(14, 8, 10)
+        f.BackgroundTransparency = 0.25
+        f.BorderSizePixel = 0
+        f.ZIndex = 40
+        f.Visible = false
+        f.Parent = S.gui
+        local cr = Instance.new("UICorner", f) cr.CornerRadius = UDim.new(0, 8)
+        local st = Instance.new("UIStroke", f)
+        st.Color = BAD
+        st.Thickness = 1.5
+        st.Transparency = 0.15
+        local t = Instance.new("TextLabel", f)
+        t.Size = UDim2.new(1, -8, 0, 16)
+        t.Position = UDim2.fromOffset(4, 2)
+        t.BackgroundTransparency = 1
+        t.Font = Enum.Font.GothamBlack
+        t.TextSize = 12
+        t.TextColor3 = BAD
+        t.Text = "ЗАМАХ"
+        local t2 = Instance.new("TextLabel", f)
+        t2.Size = UDim2.new(1, -8, 0, 12)
+        t2.Position = UDim2.new(0, 4, 1, -14)
+        t2.BackgroundTransparency = 1
+        t2.Font = Enum.Font.GothamBold
+        t2.TextSize = 9
+        t2.TextColor3 = SUB
+        t2.Text = ""
+        S.windDist = t2
+        S.windScreen = f
+    end
+    S.windDist.Text = string.format("%d м", math.floor((d or 0) + 0.5))
+    S.windScreen.Visible = true
+    S.windUntil = os.clock() + 0.55
+end
+
+local function windupAlert(plr, dur)
+    if not S.windOn or not plr or plr == LP then return end
+    local r = rootOf(plr)
+    if not r then return end
+    local d = distToRoot(r)
+    if d > S.windRange then return end
+    windShow(plr, dur)
+    windScreenShow(d)
+    local now = os.clock()
+    if now - S.beepAt > 0.25 then
+        S.beepAt = now
+        windBeep()
+    end
+end
+
+local function windTick()
+    if S.windScreen and S.windScreen.Visible and os.clock() > S.windUntil then
+        S.windScreen.Visible = false
+    end
+    if not S.windOn then return end
+    local now = os.clock()
+    for _, e in pairs(windData) do
+        local bb = e.bb
+        if bb and bb.Parent then
+            if not e.untilT or now > e.untilT then
+                if bb.Enabled then bb.Enabled = false end
+            else
+                local p = 1 - (e.untilT - now) / e.total
+                e.fill.Size = UDim2.fromScale(math.clamp(p, 0, 1), 1)
+                e.box.BackgroundTransparency = 0.3 + 0.15 * math.sin(now * 24)
+            end
+        end
+    end
+end
+track(RunS.RenderStepped:Connect(windTick))
+
+--===================== круг радиуса =====================
 local RING_N = 30
 local ringSegs, ringFill, ringFolder = {}, nil, nil
 local function ringEnsure()
@@ -1438,12 +1589,14 @@ local function attachAnim(p)
     if not anim or parryAnims[p] == anim then return end
     parryAnims[p] = anim
     track(anim.AnimationPlayed:Connect(function(tr)
-        if not S.parryOn or not S.parryHeld then return end
         if tr.Length and tr.Length > 3 then return end
         if not isAttackAnim(tr.Name, tr.Animation and tr.Animation.AnimationId) then return end
         local r = rootOf(p)
         if not r then return end
-        if distToRoot(r) > S.parryRange + 2 then return end
+        local d = distToRoot(r)
+        windupAlert(p, tr.Length)
+        if not S.parryOn or not S.parryHeld then return end
+        if d > S.parryRange + 2 then return end
         task.delay(S.parryDelay, function() pcall(doParry) end)
     end))
 end
@@ -1463,12 +1616,14 @@ track(Players.PlayerAdded:Connect(hookAnims))
 -- звук замаха рядом
 local SWING_SND = { "swing", "slash", "stab", "whoosh", "attack", "удар", "замах", "cut" }
 track(WS.DescendantAdded:Connect(function(d)
-    if not S.parryOn or not S.parryHeld or not S.parryInZone then return end
     if not d:IsA("Sound") then return end
     if not hasKey(d.Name, SWING_SND) then return end
     local c = d:FindFirstAncestorOfClass("Model")
     if not c or c == LP.Character then return end
     if not c:FindFirstChildOfClass("Humanoid") then return end
+    local p = Players:GetPlayerFromCharacter(c)
+    if p then windupAlert(p, 0.4) end
+    if not S.parryOn or not S.parryHeld or not S.parryInZone then return end
     task.delay(S.parryDelay, function() pcall(doParry) end)
 end))
 
@@ -1520,7 +1675,10 @@ task.spawn(function()
                     if r and mine then
                         local toward = (mine.Position - r.Position).Unit
                         local closing = (r.AssemblyLinearVelocity - mine.AssemblyLinearVelocity):Dot(toward)
-                        if closing > 15 then fireParry() end
+                        if closing > 15 then
+                            windupAlert(target, 0.35)
+                            fireParry()
+                        end
                     end
                     if S.parrySpam then fireParry() end
                 end
@@ -1627,7 +1785,10 @@ local function watchChar(char)
         S.lastHp = hum.Health
         track(hum:GetPropertyChangedSignal("Health"):Connect(function()
             local hp = hum.Health
-            if S.parryOn and hp > 0 and S.lastHp and hp < S.lastHp then fireParry() end
+            if hp > 0 and S.lastHp and hp < S.lastHp then
+                windupAlert(killerPlr(), 0.3)
+                if S.parryOn then fireParry() end
+            end
             if S.autoHeal and hp > 0 and hp < hum.MaxHealth * 0.5 then task.spawn(doHeal) end
             S.lastHp = hp
             if hp <= 0 then return end
@@ -2300,6 +2461,10 @@ local function build()
     slider("Перезарядка", 0.08, 0.6, S.parryCool, function(v) S.parryCool = v end, 0.01,
         function(v) return string.format("%.2f", v) .. "с" end)
     button("Парри сейчас", function() doParry(true) status("парри") end, true)
+    section("ИНДИКАТОР ЗАМАХА")
+    row("Показывать замах", S.windOn, function(v) S.windOn = v status(v and "индикатор вкл" or "индикатор выкл") end, 28)
+    row("Звук замаха", S.windSound, function(v) S.windSound = v end, 28)
+    slider("Радиус индикатора", 6, 60, S.windRange, function(v) S.windRange = v end, 1)
     section("ЛЕЧЕНИЕ")
     button("Лечить (H)", function() doHeal() end, true)
     row("Авто-лечение (50%)", S.autoHeal, function(v) S.autoHeal = v status(v and "авто-лечение вкл" or "авто-лечение выкл") end, 28)
@@ -2403,6 +2568,7 @@ local function build()
         pcall(espClear)
         if S.ourSky then pcall(function() S.ourSky:Destroy() end) end
         if ringFolder then pcall(function() ringFolder:Destroy() end) end
+        for _, e in pairs(windData) do if e.bb then pcall(function() e.bb:Destroy() end) end end
         if S.partsFolder then for _, o in ipairs(S.partsFolder:GetChildren()) do pcall(function() o:Destroy() end) end end
     end)
 end
@@ -2440,6 +2606,9 @@ if S.cfg then
             if type(c.parryDelay) == "number" then S.parryDelay = c.parryDelay end
             if type(c.parryCool) == "number" then S.parryCool = c.parryCool end
             if c.parryRing == false then S.parryRing = false end
+            if c.windOn == false then S.windOn = false end
+            if c.windSound == false then S.windSound = false end
+            if type(c.windRange) == "number" then S.windRange = c.windRange end
             if type(c.espFill) == "number" then S.espFill = c.espFill end
             if type(c.espOutline) == "boolean" then S.espOutline = c.espOutline end
             if type(c.fov) == "number" then S.fovOffset = c.fov end
