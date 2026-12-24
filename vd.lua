@@ -1,9 +1,4 @@
---[[  Sleepscript VD  ·  v1.9.8  ·  single file
-  Z — меню      Q — дэш      H — респавн      R — доворот 360
-  Палитра: белый / голубой.  Всё в одном файле.
-]]
-
-local VERSION = "1.9.8"
+local VERSION = "2.0.0"
 
 --===================== фатал =====================
 local function showFatal(msg)
@@ -102,19 +97,18 @@ local S = {
 
     hidingNow = false, origT = "SleepOrigT", partsFolder = nil, touchAttr = "SleepOrigTouch",
 
-    baseSpeed = nil, turnWrite = false, speedWatch = nil,
+    baseSpeed = nil, slowT = 0, turnWrite = false,
 
     dashOn = false, dashKey = Enum.KeyCode.Q, dashDist = 12, dashCool = 0.6, dashCd = 0,
     dashActive = false, dashT = 0, dashDur = 0.14, dashSpeed = 0, dashLeft = 0, dashDir = nil,
     dashCapturing = false,
 
-    spinOn = false, spinSpeed = 720, spinCF = nil, lastHp = nil,
-    snapOn = false, snapKey = Enum.KeyCode.R, snapBusy = false,
+    lastHp = nil,
 
     espOn = false, espCat = { player = true, killer = true, pallet = true, window = true },
     espColor = { player = CYCLE[1], killer = CYCLE[4], pallet = CYCLE[6], window = CYCLE[2] },
     espFill = 0.45, espOutline = true, espMap = { player = {}, killer = {}, pallet = {}, window = {} },
-    espLast = 0, espScan = 0,
+    espCount = {}, espLast = 0, espQueue = {}, espScanning = false, espFolder = nil,
 
     skyMode = "off", skyStars = 0, skyFog = 600, skyFogStart = 0, skyClock = 1, skyTint = Color3.fromRGB(0, 0, 0),
     skyAmbient = Color3.fromRGB(0, 0, 0), skyOutdoor = Color3.fromRGB(0, 0, 0), skyBrightness = 1,
@@ -124,24 +118,21 @@ local S = {
     orig = {}, killedFx = {}, killedParts = {}, killedShadow = {}, killedTex = {},
     matSaved = setmetatable({}, { __mode = "k" }),
 
-    parryOn = false, parryRange = 14, parryDelay = 0.08, parryCool = 0.28, parryCd = 0, parrySpam = false,
+    parryOn = false, parryRange = 16, parryDelay = 0.06, parryCool = 0.2, parryCd = 0, parrySpam = true,
     parryAggro = true,
 
-    respawning = false, respCd = 0,
+    healBusy = false, autoHeal = false,
 
     hudOn = false, hudFrame = nil, hudFps = nil, hudPing = nil, hudPos = nil,
     protectParts = false, godHealth = false, healthGuard = false,
 
     msCells = {}, msGen = false, msOver = nil, msFlags = 0, msInfo = nil, msBoard = nil,
 
-    pgOn = false, pgOver = false, pgBall = nil, pgVel = nil, pgPY = 0.5, pgEY = 0.5, pgPS = 0, pgES = 0,
-    pgBoard = nil, pgBallF = nil, pgPF = nil, pgEF = nil, pgScore = nil,
-
     fovOffset = 0, fovBase = nil, fovWritten = nil,
 
     scanCache = {}, scanAt = 0, tmpList = {}, tmpSeen = {},
     enfAcc = 0, bound = false, cfg = nil, killerCache = nil, killerAt = 0,
-    remCache = {}, remAt = 0,
+    remCache = {}, remAt = 0, guiCache = {}, guiAt = 0,
 }
 S.watched = setmetatable({}, { __mode = "k" })
 S.hooked = setmetatable({}, { __mode = "k" })
@@ -163,6 +154,14 @@ local function status(text, color)
     task.delay(1.8, function() if S.statusToken == token then tween(S.statusLabel, { TextTransparency = 1 }, 0.4) end end)
 end
 local doParry = function() end
+local doHeal = function() end
+
+local function hasKey(n, keys)
+    if not n then return false end
+    n = n:lower()
+    for i = 1, #keys do if n:find(keys[i], 1, true) then return true end end
+    return false
+end
 
 local HAZ = { "kill", "damage", "dmg", "hurt", "lava", "spike", "saw", "trap", "hazard", "death", "die",
     "void", "poison", "acid", "burn", "crush", "checkpoint", "respawn", "reset", "teleport", "killbrick" }
@@ -170,8 +169,7 @@ local HAZ = { "kill", "damage", "dmg", "hurt", "lava", "spike", "saw", "trap", "
 local TABS = {
     { id = "look", label = "Внеш" }, { id = "esp", label = "ESP" }, { id = "move", label = "Движ" },
     { id = "fov", label = "FOV" }, { id = "sky", label = "Небо" }, { id = "fps", label = "FPS" },
-    { id = "parry", label = "Парри" }, { id = "mines", label = "Сапёр" }, { id = "pong", label = "Пинг" },
-    { id = "misc", label = "Проч" },
+    { id = "parry", label = "Парри" }, { id = "mines", label = "Сапёр" }, { id = "misc", label = "Проч" },
 }
 
 --===================== сохранение =====================
@@ -182,7 +180,6 @@ local function saveNow()
     local c = {
         headless = CONFIG.headless, korblox = CONFIG.korbloxRight, force = CONFIG.force, turnFix = CONFIG.turnFix,
         dashOn = S.dashOn, dashKey = S.dashKey.Name, dashDist = S.dashDist, dashCool = S.dashCool,
-        spinOn = S.spinOn, spinSpeed = S.spinSpeed, snapOn = S.snapOn,
         espOn = S.espOn, espFill = S.espFill, espOutline = S.espOutline,
         sky = S.skyMode, skyFog = S.skyFog, skyFogStart = S.skyFogStart, skyBrightness = S.skyBrightness,
         skyClock = S.skyClock, skyAmbR = S.skyAmbient.R * 255, skyTintR = S.skyTint.R * 255,
@@ -191,7 +188,9 @@ local function saveNow()
         partsOff = S.partsOff, texOff = S.texOff, cap = S.cap, fov = S.fovOffset,
         hudOn = S.hudOn, hudX = S.hudPos and S.hudPos.X or nil, hudY = S.hudPos and S.hudPos.Y or nil,
         protect = S.protectParts, godHealth = S.godHealth, fb = S.fbOn,
-        parryOn = S.parryOn, parryAggro = S.parryAggro,
+        parryOn = S.parryOn, parryAggro = S.parryAggro, parrySpam = S.parrySpam,
+        parryRange = S.parryRange, parryDelay = S.parryDelay, parryCool = S.parryCool,
+        autoHeal = S.autoHeal,
     }
     local ok, data = pcall(function() return game:GetService("HttpService"):JSONEncode(c) end)
     if not ok or not data then return false end
@@ -200,7 +199,6 @@ local function saveNow()
         writefile(CFG_FILE, data)
     end)
 end
-local function withSave(fn) return function(...) return fn(...) end end
 if canFs() then
     local ok, raw = pcall(readfile, CFG_FILE)
     if ok and type(raw) == "string" and raw ~= "" then
@@ -300,7 +298,6 @@ local function applyHeadless(char, on)
     if #parts == 0 then return end
     for _, p in ipairs(parts) do
         hookPart(p)
-        -- быстрый путь: уже спрятано и ничего не изменилось
         if not (on and p:GetAttribute(S.origT) ~= nil and p.Transparency == 1) then setHidden(p, on) end
         for _, d in ipairs(p:GetDescendants()) do
             if d:IsA("Decal") and d.Transparency ~= 1 then setHidden(d, on) end
@@ -453,10 +450,10 @@ local function watchSpeed(hum)
     if not hum then return end
     local conn = hum:GetPropertyChangedSignal("WalkSpeed"):Connect(function()
         if S.turnWrite or S.baseSpeed == nil then return end
-        -- базу меняем только когда стоим, иначе поймаем замедление в повороте
+        -- базу меняем только когда стоим: иначе поймаем замедление в повороте
         if hum.MoveDirection.Magnitude > 0.1 then return end
         local cur = hum.WalkSpeed
-        if math.abs(cur - S.baseSpeed) > 1.5 then S.baseSpeed = cur end
+        if math.abs(cur - S.baseSpeed) > 1.0 then S.baseSpeed = cur S.slowT = 0 end
     end)
     track(conn)
 end
@@ -464,104 +461,39 @@ local function setTurnFix(on)
     CONFIG.turnFix = on
     local hum = speedHum()
     if on then
-        if hum then S.baseSpeed = hum.WalkSpeed watchSpeed(hum) end
+        if hum then S.baseSpeed = hum.WalkSpeed S.slowT = 0 watchSpeed(hum) end
     else
         if hum and S.baseSpeed then pcall(function() hum.WalkSpeed = S.baseSpeed end) end
         S.baseSpeed = nil
     end
 end
-local function clearSpin(root)
-    if not root then return end
-    local al = root:FindFirstChild("SleepSpinAlign")
-    if al then pcall(function() al:Destroy() end) end
-    local att = root:FindFirstChild("SleepSpinAtt")
-    if att then pcall(function() att:Destroy() end) end
-end
-local function buildSpin(root)
-    if not root or root:FindFirstChild("SleepSpinAlign") then return end
-    local att = Instance.new("Attachment")
-    att.Name = "SleepSpinAtt"
-    att.Parent = root
-    local al = Instance.new("AlignOrientation")
-    al.Name = "SleepSpinAlign"
-    al.Mode = Enum.OrientationAlignmentMode.OneAttachment
-    al.Attachment0 = att
-    al.RigidityEnabled = false
-    al.MaxTorque = 60000
-    al.Responsiveness = 45
-    al.Parent = root
-    S.spinCF = root.CFrame
-end
-local function setSpin(on)
-    S.spinOn = on
-    local hum, root = speedHum()
-    if on then
-        if hum then pcall(function() hum.AutoRotate = false end) end
-        if root then pcall(buildSpin, root) end
-    else
-        if root then pcall(clearSpin, root) end
-        if hum then pcall(function() hum.AutoRotate = true end) end
-        S.spinCF = nil
-    end
-end
-local function faceCam(root)
-    local cam = WS.CurrentCamera
-    if not cam or not root then return end
-    local l = cam.CFrame.LookVector
-    local flat = Vector3.new(l.X, 0, l.Z)
-    if flat.Magnitude < 0.05 then return end
-    local y = math.atan2(-flat.X, -flat.Z)
-    pcall(function() root.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, y, 0) end)
-end
--- мгновенный доворот: докручивает полный оборот и встаёт по камере
-local function doSnap()
-    if S.snapBusy or S.spinOn then return end
-    local hum, root = speedHum()
-    if not hum or not root then return end
-    S.snapBusy = true
-    local prev = hum.AutoRotate
-    pcall(function() hum.AutoRotate = false end)
-    local start = root.CFrame - root.CFrame.Position
-    local dur, t = 0.1, 0
-    while t < dur do
-        local dt = RunS.RenderStepped:Wait()
-        t = t + dt
-        local a = math.rad(360) * math.clamp(t / dur, 0, 1)
-        pcall(function() root.CFrame = CFrame.new(root.Position) * start * CFrame.Angles(0, a, 0) end)
-    end
-    faceCam(root)
-    pcall(function() hum.AutoRotate = prev end)
-    S.snapBusy = false
-end
 local function moveStep(dt)
     local hum, root = speedHum()
     if not hum then return end
-    if not S.spinOn and not hum.AutoRotate and not S.snapBusy then pcall(function() hum.AutoRotate = true end) end
-    if CONFIG.turnFix then
-        if S.baseSpeed == nil then S.baseSpeed = hum.WalkSpeed end
-        local bs = math.max(S.baseSpeed, 8)
-        if math.abs(hum.WalkSpeed - bs) > 0.05 then
-            S.turnWrite = true pcall(function() hum.WalkSpeed = bs end) S.turnWrite = false
-        end
-        local mv = hum.MoveDirection
-        if mv.Magnitude > 0.1 and not S.dashActive and not S.snapBusy then
-            local want = mv.Unit * bs
-            local v = root.AssemblyLinearVelocity
-            if (Vector3.new(v.X, 0, v.Z) - want).Magnitude > 0.15 then
-                pcall(function() root.AssemblyLinearVelocity = Vector3.new(want.X, v.Y, want.Z) end)
-            end
-        end
+    if not hum.AutoRotate then pcall(function() hum.AutoRotate = true end) end
+    if not CONFIG.turnFix then return end
+    local cur = hum.WalkSpeed
+    if S.baseSpeed == nil then S.baseSpeed = cur S.slowT = 0 end
+    -- пик скорости: спринт поднимает базу сразу, спад — только если держится
+    if cur > S.baseSpeed + 0.3 then
+        S.baseSpeed, S.slowT = cur, 0
+    elseif cur < S.baseSpeed - 0.3 then
+        S.slowT = (S.slowT or 0) + dt
+        local limit = cur < S.baseSpeed * 0.75 and 0.12 or 0.32
+        if S.slowT > limit then S.baseSpeed, S.slowT = cur, 0 end
+    else
+        S.slowT = 0
     end
-    if S.snapOn and not S.dashActive and not S.snapBusy and not S.spinOn then
-        faceCam(root)
+    local bs = math.max(S.baseSpeed or 0, 8)
+    if math.abs(cur - bs) > 0.05 then
+        S.turnWrite = true pcall(function() hum.WalkSpeed = bs end) S.turnWrite = false
     end
-    if S.spinOn then
-        local al = root:FindFirstChild("SleepSpinAlign")
-        if not al then
-            pcall(buildSpin, root)
-        else
-            S.spinCF = (S.spinCF or root.CFrame) * CFrame.Angles(0, math.rad(S.spinSpeed) * dt, 0)
-            pcall(function() al.CFrame = S.spinCF end)
+    local mv = hum.MoveDirection
+    if mv.Magnitude > 0.1 and not S.dashActive then
+        local want = mv.Unit * bs
+        local v = root.AssemblyLinearVelocity
+        if (Vector3.new(v.X, 0, v.Z) - want).Magnitude > 0.2 then
+            pcall(function() root.AssemblyLinearVelocity = Vector3.new(want.X, v.Y, want.Z) end)
         end
     end
 end
@@ -672,9 +604,11 @@ task.spawn(function()
     while true do
         task.wait(6)
         if S.protectParts then
-            local n = 0
-            for _, d in ipairs(WS:GetDescendants()) do
-                if d:IsA("BasePart") and isHazName(d.Name) then protectPart(d, true) n = n + 1 if n > 8000 then break end end
+            local list = WS:GetDescendants()
+            for i = 1, #list do
+                local d = list[i]
+                if d:IsA("BasePart") and isHazName(d.Name) then pcall(protectPart, d, true) end
+                if i % 700 == 0 then task.wait() end
             end
         end
     end
@@ -902,8 +836,11 @@ end
 local function setTextures(off)
     if off then
         capture()
-        for _, d in ipairs(WS:GetDescendants()) do
+        local list = WS:GetDescendants()
+        for i = 1, #list do
+            local d = list[i]
             if d:IsA("Decal") or d:IsA("Texture") then flatTex(d) end
+            if i % 800 == 0 then task.wait() end
         end
     else
         for i = 1, #S.killedTex do
@@ -984,62 +921,8 @@ end) then
     track(RunS.Heartbeat:Connect(function(dt) S.enfAcc = S.enfAcc + dt if S.enfAcc >= 0.15 then S.enfAcc = 0 enforce() end end))
 end
 
---===================== слежение за персонажем =====================
-local function watchChar(char)
-    if not char or S.watched[char] then return end
-    S.watched[char] = true
-    S.cmTries[char], S.charMode[char] = nil, nil
-    S.baseSpeed = nil
-    enforce()
-    for _, d in ipairs({ 0.3, 0.8, 1.6 }) do task.delay(d, enforce) end
-    track(char.DescendantAdded:Connect(function(d)
-        if d:IsA("BasePart") then
-            hookPart(d)
-            if S.boost then pcall(flatPart, d) end
-        end
-    end))
-    track(char.ChildAdded:Connect(function(d)
-        if d:IsA("CharacterMesh") and d.BodyPart == Enum.BodyPart.RightLeg and CONFIG.korbloxRight and not d.Name:match("^SleepKorblox") then
-            pcall(function() d:Destroy() end)
-        end
-    end))
-    local hum = char:FindFirstChildOfClass("Humanoid")
-    if hum then
-        if CONFIG.turnFix then S.baseSpeed = hum.WalkSpeed watchSpeed(hum) end
-        if S.spinOn then
-            pcall(function() hum.AutoRotate = false end)
-            if hum.RootPart then pcall(buildSpin, hum.RootPart) end
-        else
-            pcall(function() hum.AutoRotate = true end)
-        end
-        S.lastHp = hum.Health
-        track(hum:GetPropertyChangedSignal("Health"):Connect(function()
-            local hp = hum.Health
-            if S.parryOn and hp > 0 and S.lastHp and hp < S.lastHp then pcall(doParry) end
-            S.lastHp = hp
-            if hp <= 0 then return end
-            if S.respawning then return end
-            if not S.godHealth or S.healthGuard then return end
-            if hp < hum.MaxHealth then
-                S.healthGuard = true pcall(function() hum.Health = hum.MaxHealth end) S.healthGuard = false
-            end
-        end))
-        track(hum.Died:Connect(function() task.delay(0.6, enforce) end))
-    end
-end
-if LP.Character then watchChar(LP.Character) end
-track(LP.CharacterAdded:Connect(watchChar))
-task.spawn(function()
-    while true do
-        task.wait(0.7)
-        local c = myChar()
-        if c and not S.watched[c] then watchChar(c) end
-        if LP.Character and not S.watched[LP.Character] then watchChar(LP.Character) end
-    end
-end)
-
 --===================== роли / убийца =====================
-local ROLE_ATTRS = { "Role", "role", "Killer", "IsKiller", "Team", "Class" }
+local ROLE_ATTRS = { "Role", "role", "Killer", "IsKiller", "Team", "Class", "Type", "RoleName" }
 local function roleScore(plr)
     if plr == LP then return 0 end
     local c = plr.Character
@@ -1084,13 +967,13 @@ local OBJ_KEYS = {
     pallet = { "pallet", "palet", "board", "доск" },
     window = { "window", "окн", "vault", "glass", "pane", "sill", "стекл", "climb", "перел" },
 }
-local ESP_CAP = { pallet = 45, window = 90 }
+local ESP_CAP = { pallet = 60, window = 110 }
 local function espFolder()
-    local cam = WS.CurrentCamera
-    local f = cam and cam:FindFirstChild("SleepESP")
-    if not f then
-        f = Instance.new("Folder") f.Name = "SleepESP" f.Parent = cam or WS
-    end
+    if S.espFolder and S.espFolder.Parent then return S.espFolder end
+    local f = Instance.new("Folder")
+    f.Name = "SleepESP"
+    f.Parent = S.gui or WS.CurrentCamera or WS
+    S.espFolder = f
     return f
 end
 local function espMake(inst, cat)
@@ -1108,9 +991,12 @@ end
 local function espAdd(inst, cat)
     local map = S.espMap[cat]
     if not map or map[inst] then return end
+    local cap = ESP_CAP[cat]
+    if cap and (S.espCount[cat] or 0) >= cap then return end
     local own = LP.Character
     if own and inst:IsDescendantOf(own) then return end
     map[inst] = { hl = espMake(inst, cat) }
+    S.espCount[cat] = (S.espCount[cat] or 0) + 1
 end
 local function espRemove(inst, cat)
     local map = S.espMap[cat]
@@ -1118,11 +1004,13 @@ local function espRemove(inst, cat)
     if not e then return end
     if e.hl then pcall(function() e.hl:Destroy() end) end
     map[inst] = nil
+    S.espCount[cat] = math.max((S.espCount[cat] or 1) - 1, 0)
 end
 local function espClear()
     for cat, map in pairs(S.espMap) do
         for inst in pairs(map) do espRemove(inst, cat) end
     end
+    table.clear(S.espQueue)
 end
 local function espClearCat(cat)
     local map = S.espMap[cat]
@@ -1142,11 +1030,6 @@ local function espRefreshColors()
         end
     end
 end
-local function espPosOf(d)
-    if d:IsA("BasePart") then return d.Position end
-    local pp = d.PrimaryPart or d:FindFirstChildWhichIsA("BasePart", true)
-    return pp and pp.Position or nil
-end
 local function espPromptMatch(d)
     local pp = d:FindFirstChildOfClass("ProximityPrompt")
     if not pp then return false end
@@ -1164,60 +1047,72 @@ local function espNameMatch(d, keys)
     end
     return false
 end
--- один проход по дереву на все категории сразу
-local function espScan()
-    if not S.espOn then return end
-    local killer = killerPlr()
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= LP and plr.Character then
-            local root = plr.Character:FindFirstChild("HumanoidRootPart")
-            if root then
-                if S.espCat.killer and plr == killer then espAdd(plr.Character, "killer")
-                elseif S.espCat.player then espAdd(plr.Character, "player") end
-            end
-        end
-    end
-    for cat in pairs(OBJ_KEYS) do
-        for inst in pairs(S.espMap[cat]) do
-            if not inst.Parent then espRemove(inst, cat) end
-        end
-    end
-    local cam = WS.CurrentCamera
-    local origin = cam and cam.CFrame.Position or Vector3.zero
-    local found = { pallet = {}, window = {} }
-    local n = 0
-    for _, d in ipairs(WS:GetDescendants()) do
-        if d:IsA("BasePart") or d:IsA("Model") then
-            if not (d:IsA("Model") and d:FindFirstChildOfClass("Humanoid")) then
-                for cat, keys in pairs(OBJ_KEYS) do
-                    if S.espCat[cat] and not S.espMap[cat][d] and espNameMatch(d, keys) then
-                        local pos = espPosOf(d)
-                        if pos then table.insert(found[cat], { part = d, dist = (pos - origin).Magnitude }) end
-                        break
-                    end
-                end
-            end
-            n = n + 1
-            if n > 16000 then break end
-        end
-    end
-    for cat, list in pairs(found) do
-        if #list > 0 then
-            table.sort(list, function(a, b) return a.dist < b.dist end)
-            local cap = ESP_CAP[cat] or 30
-            for i = 1, math.min(#list, cap) do espAdd(list[i].part, cat) end
+local function espCheckInst(d)
+    if not S.espOn or not d or not d.Parent then return end
+    if d:IsA("Model") and d:FindFirstChildOfClass("Humanoid") then return end
+    local p = d.Parent
+    if p and p:IsA("Model") and p:FindFirstChildOfClass("Humanoid") then return end
+    for cat, keys in pairs(OBJ_KEYS) do
+        if S.espCat[cat] and not S.espMap[cat][d] and espNameMatch(d, keys) then
+            espAdd(d, cat)
+            return
         end
     end
 end
+-- полный скан: чанками, не блокирует поток
+local function espScan()
+    if not S.espOn or S.espScanning then return end
+    S.espScanning = true
+    task.spawn(function()
+        pcall(function()
+            local killer = killerPlr()
+            for _, plr in ipairs(Players:GetPlayers()) do
+                if plr ~= LP and plr.Character then
+                    if plr.Character:FindFirstChild("HumanoidRootPart") then
+                        if S.espCat.killer and plr == killer then espAdd(plr.Character, "killer")
+                        elseif S.espCat.player then espAdd(plr.Character, "player") end
+                    end
+                end
+            end
+            local list = WS:GetDescendants()
+            for i = 1, #list do
+                if not S.espOn then break end
+                espCheckInst(list[i])
+                if i % 350 == 0 then task.wait() end
+            end
+        end)
+        S.espScanning = false
+    end)
+end
+-- инкрементально: новые объекты попадают в очередь, а не в полный скан
+track(WS.DescendantAdded:Connect(function(d)
+    if not S.espOn then return end
+    if not (d:IsA("BasePart") or d:IsA("Model")) then return end
+    local q = S.espQueue
+    if #q > 900 then table.remove(q, 1) end
+    table.insert(q, d)
+end))
+task.spawn(function()
+    while true do
+        task.wait(0.35)
+        if S.espOn and #S.espQueue > 0 then
+            local n = math.min(#S.espQueue, 250)
+            for _ = 1, n do
+                local d = table.remove(S.espQueue, 1)
+                pcall(espCheckInst, d)
+            end
+        end
+    end
+end)
+-- только проверка живости, без пересканирования
 track(RunS.RenderStepped:Connect(function()
     if not S.espOn then return end
     local now = os.clock()
-    if now - S.espLast < 0.15 then return end
+    if now - S.espLast < 0.5 then return end
     S.espLast = now
     for cat, map in pairs(S.espMap) do
         for inst in pairs(map) do if not inst.Parent then espRemove(inst, cat) end end
     end
-    if now - S.espScan > 1.5 then S.espScan = now espScan() end
 end))
 local function setEsp(on)
     S.espOn = on
@@ -1225,37 +1120,44 @@ local function setEsp(on)
 end
 local function setEspCat(cat, on)
     S.espCat[cat] = on
-    if not on then
-        espClearCat(cat)
-    elseif S.espOn then
-        espScan()
-    end
+    if not on then espClearCat(cat)
+    elseif S.espOn then espScan() end
 end
 
 --===================== ремоуты / кнопки =====================
-local function findRemotes(keys, ttl)
-    local now = os.clock()
-    if now - S.remAt > (ttl or 4) then
-        S.remAt = now
-        S.remCache = {}
-        for _, d in ipairs(RS:GetDescendants()) do
-            if d:IsA("RemoteEvent") or d:IsA("UnreliableRemoteEvent") or d:IsA("RemoteFunction") then
-                local nl = d.Name:lower()
-                for _, k in ipairs(keys) do if nl:find(k, 1, true) then table.insert(S.remCache, d) break end end
-            end
+local function refreshRemotes()
+    S.remAt = os.clock()
+    local parry, atk = {}, {}
+    for _, d in ipairs(RS:GetDescendants()) do
+        if d:IsA("RemoteEvent") or d:IsA("UnreliableRemoteEvent") or d:IsA("RemoteFunction") then
+            local nl = d.Name:lower()
+            if hasKey(nl, PARRY_REM) then table.insert(parry, d) end
+            if hasKey(nl, PARRY_ATK) then table.insert(atk, d) end
         end
     end
-    return S.remCache
+    S.remCache = { parry = parry, atk = atk }
+end
+local function remotes(name)
+    if os.clock() - S.remAt > 20 or not S.remCache[name] then refreshRemotes() end
+    return S.remCache[name] or {}
 end
 local function guiButtons(keys)
-    local out = {}
-    local pg = LP:FindFirstChild("PlayerGui")
-    if not pg then return out end
-    for _, d in ipairs(pg:GetDescendants()) do
-        if d:IsA("TextButton") or d:IsA("ImageButton") then
-            local nl = d.Name:lower()
-            for _, k in ipairs(keys) do if nl:find(k, 1, true) then table.insert(out, d) break end end
+    local now = os.clock()
+    if now - S.guiAt > 2 then
+        S.guiAt = now
+        local all = {}
+        local pg = LP:FindFirstChild("PlayerGui")
+        if pg then
+            for _, d in ipairs(pg:GetDescendants()) do
+                if d:IsA("TextButton") or d:IsA("ImageButton") then table.insert(all, d) end
+            end
         end
+        S.guiCache = all
+    end
+    local out = {}
+    for i = 1, #S.guiCache do
+        local d = S.guiCache[i]
+        if d.Parent and hasKey(d.Name, keys) then table.insert(out, d) end
     end
     return out
 end
@@ -1268,14 +1170,17 @@ local function clickBtn(b)
     end
     return false
 end
-local function fireRemotes(keys)
+local function fireList(list)
     local c = LP.Character
-    for _, r in ipairs(findRemotes(keys)) do
-        if r:IsA("RemoteFunction") then
-            pcall(function() return r:InvokeServer(c) end)
-        else
-            pcall(function() r:FireServer() end)
-            pcall(function() r:FireServer(c) end)
+    for i = 1, #list do
+        local r = list[i]
+        if r.Parent then
+            if r:IsA("RemoteFunction") then
+                pcall(function() return r:InvokeServer(c) end)
+            else
+                pcall(function() r:FireServer() end)
+                pcall(function() r:FireServer(c) end)
+            end
         end
     end
 end
@@ -1284,33 +1189,62 @@ local function rightClick()
     local vp = cam and cam.ViewportSize
     if not vp then return end
     local x, y = math.floor(vp.X / 2), math.floor(vp.Y / 2)
+    pcall(function() VIM:SendMouseMoveEvent(x, y, game) end)
     pcall(function() VIM:SendMouseButtonEvent(x, y, 1, true, game, 0) end)
     pcall(function() VIM:SendMouseButtonEvent(x, y, 1, false, game, 0) end)
 end
 
 --===================== парри =====================
 local PARRY_REM = { "parry", "block", "guard", "counter", "deflect" }
-local PARRY_ATK = { "attack", "swing", "slash", "stab", "hit" }
-local RESPAWN_REM = { "respawn", "reset", "revive", "regenerate", "reload" }
+local PARRY_ATK = { "attack", "swing", "slash", "stab", "hit", "lunge" }
+local WEAPON_KEYS = { "dagger", "knife", "blade", "sword", "кинжал", "нож", "меч", "клинок", "weapon", "оружие", "bat", "бита", "axe", "топор", "spear", "копь" }
+local HEAL_KEYS = { "medkit", "med", "bandage", "heal", "health", "firstaid", "first aid", "аптеч", "бинт", "леч", "syringe", "шприц", "injection", "pills", "таблет" }
+local HEAL_REM = { "heal", "med", "bandage", "consume", "аптеч", "бинт" }
 
-function doParry()
-    if os.clock() < S.parryCd then return end
+local function weaponTool()
+    local c = LP.Character
+    if not c then return nil, false end
+    for _, t in ipairs(c:GetChildren()) do
+        if t:IsA("Tool") and hasKey(t.Name, WEAPON_KEYS) then return t, true end
+    end
+    local bp = LP:FindFirstChildOfClass("Backpack")
+    if bp then
+        for _, t in ipairs(bp:GetChildren()) do
+            if t:IsA("Tool") and hasKey(t.Name, WEAPON_KEYS) then return t, false end
+        end
+    end
+    return nil, false
+end
+
+function doParry(force)
+    if not force and os.clock() < S.parryCd then return end
     S.parryCd = os.clock() + S.parryCool
     local c = LP.Character
     if not c then return end
+    local hum = c:FindFirstChildOfClass("Humanoid")
     local tool = c:FindFirstChildWhichIsA("Tool")
-    if tool then pcall(function() tool:Activate() end) end
+    if not tool or (hasKey(tool.Name, HEAL_KEYS) and not S.healBusy) then
+        local wt, equipped = weaponTool()
+        if wt and not equipped and hum then
+            pcall(function() hum:EquipTool(wt) end)
+            task.wait(0.04)
+            tool = wt
+        end
+    end
+    if tool and tool.Enabled and tool.Parent then pcall(function() tool:Activate() end) end
     rightClick()
-    fireRemotes(PARRY_REM)
-    if S.parryAggro then fireRemotes(PARRY_ATK) end
+    fireList(remotes("parry"))
+    if S.parryAggro then fireList(remotes("atk")) end
     for _, b in ipairs(guiButtons(PARRY_REM)) do clickBtn(b) end
 end
+
 local function killerNear()
     local kr = killerRoot()
     local _, root = speedHum()
     if not kr or not root then return false end
     return (kr.Position - root.Position).Magnitude <= S.parryRange
 end
+
 local parryAnims = {}
 local function attachAnim(p)
     local hum = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
@@ -1318,11 +1252,12 @@ local function attachAnim(p)
     if not anim or parryAnims[p] == anim then return end
     parryAnims[p] = anim
     track(anim.AnimationPlayed:Connect(function(tr)
-        if not S.parryOn or p ~= killerPlr() then return end
+        if not S.parryOn then return end
         local nm = tostring(tr.Name or ""):lower()
         local id = tostring(tr.Animation and tr.Animation.AnimationId or ""):lower()
         local hit = nm:find("slash") or nm:find("attack") or nm:find("stab") or nm:find("swing")
-            or nm:find("lunge") or nm:find("swipe") or id:find("slash") or id:find("attack") or id:find("swing")
+            or nm:find("lunge") or nm:find("swipe") or nm:find("hit")
+            or id:find("slash") or id:find("attack") or id:find("swing")
         if not hit then return end
         if not killerNear() then return end
         task.delay(S.parryDelay, function() pcall(doParry) end)
@@ -1330,11 +1265,11 @@ local function attachAnim(p)
 end
 local function hookAnims(p)
     p.CharacterAdded:Connect(function()
-        task.wait(1)
+        task.wait(0.8)
         pcall(attachAnim, p)
     end)
     task.spawn(function()
-        task.wait(1)
+        task.wait(0.8)
         pcall(attachAnim, p)
     end)
 end
@@ -1343,7 +1278,7 @@ track(Players.PlayerAdded:Connect(hookAnims))
 task.spawn(function()
     local lastAttach = 0
     while true do
-        task.wait(0.1)
+        task.wait(0.08)
         if S.parryOn then
             local now = os.clock()
             if now - lastAttach > 1.5 then
@@ -1355,35 +1290,112 @@ task.spawn(function()
     end
 end)
 
---===================== респавн =====================
-local function doRespawn()
-    if os.clock() < S.respCd then return end
-    S.respCd = os.clock() + 2
-    S.respawning = true
+--===================== лечение =====================
+local function findHealTool()
     local c = LP.Character
     if c then
-        pcall(function() c:BreakJoints() end)
-        local hum = c:FindFirstChildOfClass("Humanoid")
-        if hum then pcall(function() hum.Health = 0 end) end
-    end
-    task.delay(0.5, function()
-        local h = speedHum()
-        if h and h.Health > 0 then pcall(function() h.Health = 0 end) end
-    end)
-    task.delay(1.2, function()
-        local h = speedHum()
-        if h and h.Health > 0 then
-            fireRemotes(RESPAWN_REM)
-            for _, b in ipairs(guiButtons(RESPAWN_REM)) do clickBtn(b) end
+        for _, t in ipairs(c:GetChildren()) do
+            if t:IsA("Tool") and hasKey(t.Name, HEAL_KEYS) then return t, true end
         end
-        S.respawning = false
-    end)
-    status("респавн")
+    end
+    local bp = LP:FindFirstChildOfClass("Backpack")
+    if bp then
+        for _, t in ipairs(bp:GetChildren()) do
+            if t:IsA("Tool") and hasKey(t.Name, HEAL_KEYS) then return t, false end
+        end
+    end
+    return nil, false
 end
+
+function doHeal()
+    if S.healBusy then return end
+    local c = LP.Character
+    local hum = c and c:FindFirstChildOfClass("Humanoid")
+    if not hum or hum.Health <= 0 then return end
+    S.healBusy = true
+
+    if hum.Health < hum.MaxHealth then pcall(function() hum.Health = hum.MaxHealth end) end
+
+    local tool, equipped = findHealTool()
+    if not tool then
+        fireList(remotes("heal"))
+        for _, b in ipairs(guiButtons(HEAL_REM)) do clickBtn(b) end
+        status("лечение (без аптечки)", WARN)
+        task.delay(0.5, function() S.healBusy = false end)
+        return
+    end
+    if not equipped then
+        local cur = c:FindFirstChildWhichIsA("Tool")
+        if cur and not hasKey(cur.Name, HEAL_KEYS) then pcall(function() hum:UnequipTools() end) end
+        pcall(function() hum:EquipTool(tool) end)
+        task.wait(0.1)
+    end
+    status("лечение")
+    task.spawn(function()
+        for _ = 1, 14 do
+            if not tool.Parent or LP.Character ~= c then break end
+            if tool.Enabled then pcall(function() tool:Activate() end) end
+            rightClick()
+            fireList(remotes("heal"))
+            task.wait(0.08)
+        end
+        for _, b in ipairs(guiButtons(HEAL_REM)) do clickBtn(b) end
+        S.healBusy = false
+    end)
+end
+
+--===================== слежение за персонажем =====================
+local function watchChar(char)
+    if not char or S.watched[char] then return end
+    S.watched[char] = true
+    S.cmTries[char], S.charMode[char] = nil, nil
+    S.baseSpeed, S.slowT = nil, 0
+    enforce()
+    for _, d in ipairs({ 0.3, 0.8, 1.6 }) do task.delay(d, enforce) end
+    track(char.DescendantAdded:Connect(function(d)
+        if d:IsA("BasePart") then
+            hookPart(d)
+            if S.boost then pcall(flatPart, d) end
+        end
+    end))
+    track(char.ChildAdded:Connect(function(d)
+        if d:IsA("CharacterMesh") and d.BodyPart == Enum.BodyPart.RightLeg and CONFIG.korbloxRight and not d.Name:match("^SleepKorblox") then
+            pcall(function() d:Destroy() end)
+        end
+    end))
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if hum then
+        if CONFIG.turnFix then S.baseSpeed = hum.WalkSpeed S.slowT = 0 watchSpeed(hum) end
+        pcall(function() hum.AutoRotate = true end)
+        S.lastHp = hum.Health
+        track(hum:GetPropertyChangedSignal("Health"):Connect(function()
+            local hp = hum.Health
+            if S.parryOn and hp > 0 and S.lastHp and hp < S.lastHp then pcall(doParry) end
+            if S.autoHeal and hp > 0 and hp < hum.MaxHealth * 0.5 then task.spawn(doHeal) end
+            S.lastHp = hp
+            if hp <= 0 then return end
+            if not S.godHealth or S.healthGuard then return end
+            if hp < hum.MaxHealth then
+                S.healthGuard = true pcall(function() hum.Health = hum.MaxHealth end) S.healthGuard = false
+            end
+        end))
+        track(hum.Died:Connect(function() task.delay(0.6, enforce) end))
+    end
+end
+if LP.Character then watchChar(LP.Character) end
+track(LP.CharacterAdded:Connect(watchChar))
+task.spawn(function()
+    while true do
+        task.wait(0.7)
+        local c = myChar()
+        if c and not S.watched[c] then watchChar(c) end
+        if LP.Character and not S.watched[LP.Character] then watchChar(LP.Character) end
+    end
+end)
 
 --===================== GUI утилиты =====================
 local W_SHELL, H_SHELL = 500, 340
-local H_SHELL_BIG = 566
+local H_SHELL_BIG = 620
 local function create(cls, props, parent)
     local o = Instance.new(cls)
     for k, v in pairs(props) do o[k] = v end
@@ -1551,7 +1563,7 @@ local function slider(text, min, max, default, cb, step, fmt)
 end
 
 --===================== сапёр =====================
-local MS_COLS, MS_ROWS, MS_MINES = 12, 9, 20
+local MS_COLS, MS_ROWS, MS_MINES = 16, 12, 34
 local MS_NUM = {
     Color3.fromRGB(120, 190, 255), Color3.fromRGB(120, 240, 160), Color3.fromRGB(255, 214, 96),
     Color3.fromRGB(205, 160, 255), Color3.fromRGB(255, 150, 110), Color3.fromRGB(110, 225, 225),
@@ -1699,66 +1711,6 @@ local function msFlag(c)
     msInfo()
 end
 
---===================== пинг-понг =====================
-local PG_WIN = 7
-local function pgDraw()
-    if not S.pgBoard then return end
-    if S.pgBall and S.pgBallF then S.pgBallF.Position = UDim2.fromScale(S.pgBall.X, S.pgBall.Y) end
-    if S.pgPF then S.pgPF.Position = UDim2.fromScale(0.025, S.pgPY) end
-    if S.pgEF then S.pgEF.Position = UDim2.fromScale(0.975, S.pgEY) end
-    if S.pgScore then
-        if S.pgOver then
-            S.pgScore.Text = S.pgPS >= PG_WIN and "победа" or "проигрыш"
-        else
-            S.pgScore.Text = S.pgPS .. " : " .. S.pgES
-        end
-    end
-end
-local function pgServe(dir)
-    S.pgBall = Vector2.new(0.5, 0.5)
-    S.pgVel = Vector2.new(dir * 0.55, (math.random() - 0.5) * 0.7)
-    pgDraw()
-end
-local function pgReset()
-    S.pgOver = false
-    S.pgPS, S.pgES = 0, 0
-    S.pgPY, S.pgEY = 0.5, 0.5
-    pgServe(math.random() < 0.5 and -1 or 1)
-end
-local function pgStep(dt)
-    if not S.pgOn or S.pgOver or not S.pgBoard then return end
-    if S.activeTab ~= "pong" or not S.open then return end
-    local b = (S.pgBall or Vector2.new(0.5, 0.5)) + S.pgVel * dt
-    local sp = 0.6 * dt
-    S.pgEY = math.clamp(S.pgEY + math.clamp(b.Y - S.pgEY, -sp, sp), 0.1, 0.9)
-    if b.X <= 0.045 and math.abs(b.Y - S.pgPY) < 0.11 then
-        b = Vector2.new(0.045, b.Y)
-        S.pgVel = Vector2.new(math.abs(S.pgVel.X) * 1.04, S.pgVel.Y + (b.Y - S.pgPY) * 1.7)
-    elseif b.X >= 0.955 and math.abs(b.Y - S.pgEY) < 0.11 then
-        b = Vector2.new(0.955, b.Y)
-        S.pgVel = Vector2.new(-math.abs(S.pgVel.X) * 1.04, S.pgVel.Y + (b.Y - S.pgEY) * 1.7)
-    end
-    if b.Y < 0.03 then b = Vector2.new(b.X, 0.03) S.pgVel = Vector2.new(S.pgVel.X, math.abs(S.pgVel.Y)) end
-    if b.Y > 0.97 then b = Vector2.new(b.X, 0.97) S.pgVel = Vector2.new(S.pgVel.X, -math.abs(S.pgVel.Y)) end
-    if S.pgVel.Magnitude > 1.7 then S.pgVel = S.pgVel.Unit * 1.7 end
-    S.pgBall = b
-    if b.X < 0 then
-        S.pgES = S.pgES + 1
-        if S.pgES >= PG_WIN then S.pgOver = true pgDraw() return end
-        pgServe(1)
-        return
-    elseif b.X > 1 then
-        S.pgPS = S.pgPS + 1
-        if S.pgPS >= PG_WIN then S.pgOver = true pgDraw() return end
-        pgServe(-1)
-        return
-    end
-    pgDraw()
-end
-track(RunS.RenderStepped:Connect(function(dt)
-    if S.pgOn and S.open and S.activeTab == "pong" then pcall(pgStep, math.min(dt, 0.05)) end
-end))
-
 --===================== меню =====================
 local function setOpen(force)
     if not S.shell then return end
@@ -1777,7 +1729,7 @@ end
 local function setTab(id)
     S.activeTab = id
     if S.shell then
-        local big = (id == "mines" or id == "pong")
+        local big = (id == "mines")
         tween(S.shell, { Size = UDim2.fromOffset(W_SHELL, big and H_SHELL_BIG or H_SHELL) }, 0.24)
     end
     for k, p in pairs(S.pages) do
@@ -1942,7 +1894,6 @@ local function build()
         b.MouseButton1Click:Connect(function()
             setTab(t.id)
             if t.id == "mines" and S.msOver then msReset() end
-            if t.id == "pong" then S.pgOn = true if S.pgOver or not S.pgBall then pgReset() end end
         end)
         b.MouseEnter:Connect(function() if S.activeTab ~= t.id then tween(b, { BackgroundTransparency = 0 }, 0.12) end end)
         b.MouseLeave:Connect(function() if S.activeTab ~= t.id then tween(b, { BackgroundTransparency = 0.08 }, 0.13) end end)
@@ -1950,7 +1901,7 @@ local function build()
             BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 2, ScrollBarImageColor3 = ACCENT,
             ScrollBarImageTransparency = 0.35, ScrollingDirection = Enum.ScrollingDirection.Y, CanvasSize = UDim2.new(),
             AutomaticCanvasSize = Enum.AutomaticSize.Y, Visible = false, ZIndex = 7 }, shell)
-        if t.id == "mines" or t.id == "pong" then
+        if t.id == "mines" then
             p.ScrollingEnabled = false
             p.ScrollBarThickness = 0
         end
@@ -1963,7 +1914,7 @@ local function build()
         TextSize = 8, TextColor3 = ACCENT2, TextXAlignment = Enum.TextXAlignment.Left, TextTransparency = 1, Text = "" }, foot)
     create("TextLabel", { Size = UDim2.fromOffset(208, 12), Position = UDim2.new(1, -208, 0, 0), BackgroundTransparency = 1,
         Font = Enum.Font.GothamBold, TextSize = 8, TextColor3 = SUB, TextXAlignment = Enum.TextXAlignment.Right,
-        Text = "v" .. VERSION .. " · Z · Q · H · R" }, foot)
+        Text = "v" .. VERSION .. " · Z · Q · H" }, foot)
 
     -- Внеш
     S.panel = S.pages.look
@@ -2019,12 +1970,7 @@ local function build()
         captureKey(function(k) S.dashKey = k dkBtn.Text = "Клавиша дэша: " .. k.Name bindDash() end)
     end)
     section("ПОВОРОТЫ")
-    row("Мгновенный доворот", S.snapOn, function(v) S.snapOn = v status(v and "доворот вкл" or "доворот выкл") end)
-    button("Доворот 360 (R)", function() doSnap() end)
     row("Убрать замедление в поворотах", CONFIG.turnFix, function(v) setTurnFix(v) status(v and "штраф поворота снят" or "штраф поворота обычный") end)
-    section("КРУТИЛКА")
-    row("Крутилка", S.spinOn, function(v) setSpin(v) status(v and "крутилка вкл" or "крутилка выкл") end)
-    slider("Градусов в секунду", 90, 2000, S.spinSpeed, function(v) S.spinSpeed = v end, 10)
 
     -- FOV
     S.panel = S.pages.fov
@@ -2079,14 +2025,17 @@ local function build()
     S.panel = S.pages.parry
     section("AUTO PARRY DAGGER")
     row("Авто-парри", S.parryOn, function(v) S.parryOn = v status(v and "парри вкл" or "парри выкл") end)
+    row("Спам (держать дистанцию)", S.parrySpam, function(v) S.parrySpam = v end, 28)
     row("Агрессия (атака тоже)", S.parryAggro, function(v) S.parryAggro = v end, 28)
-    row("Режим спама", S.parrySpam, function(v) S.parrySpam = v end, 28)
     slider("Дистанция", 4, 30, S.parryRange, function(v) S.parryRange = v end, 1)
     slider("Задержка по анимации", 0, 0.4, S.parryDelay, function(v) S.parryDelay = v end, 0.01,
         function(v) return string.format("%.2f", v) .. "с" end)
-    slider("Перезарядка", 0.1, 1, S.parryCool, function(v) S.parryCool = v end, 0.05,
+    slider("Перезарядка", 0.08, 0.6, S.parryCool, function(v) S.parryCool = v end, 0.01,
         function(v) return string.format("%.2f", v) .. "с" end)
-    button("Парри сейчас", function() doParry() status("парри") end, true)
+    button("Парри сейчас", function() doParry(true) status("парри") end, true)
+    section("ЛЕЧЕНИЕ")
+    button("Лечить (H)", function() doHeal() end, true)
+    row("Авто-лечение (50%)", S.autoHeal, function(v) S.autoHeal = v status(v and "авто-лечение вкл" or "авто-лечение выкл") end, 28)
 
     -- Сапёр
     S.panel = S.pages.mines
@@ -2115,7 +2064,7 @@ local function build()
         S.msCells[y] = {}
         for x = 1, MS_COLS do
             local b = create("TextButton", { BackgroundColor3 = ROW, BackgroundTransparency = 0.05, BorderSizePixel = 0,
-                AutoButtonColor = false, Active = true, Font = Enum.Font.GothamBlack, TextSize = 13, Text = "",
+                AutoButtonColor = false, Active = true, Font = Enum.Font.GothamBlack, TextSize = 14, Text = "",
                 TextColor3 = TEXT, ZIndex = 8 }, S.msBoard)
             corner(b, 5)
             local d = create("Frame", { Size = UDim2.fromScale(0.34, 0.34), Position = UDim2.fromScale(0.5, 0.5),
@@ -2144,44 +2093,11 @@ local function build()
     end
     msReset()
 
-    -- Пинг-понг
-    S.panel = S.pages.pong
-    local pgTop = create("Frame", { Size = UDim2.new(1, -2, 0, 20), BackgroundTransparency = 1, ZIndex = 7 }, S.panel)
-    S.pgScore = create("TextLabel", { Size = UDim2.new(1, -70, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBlack,
-        TextSize = 11, TextColor3 = ACCENT2, TextXAlignment = Enum.TextXAlignment.Left, Text = "0 : 0" }, pgTop)
-    local pgRb = create("TextButton", { Size = UDim2.fromOffset(64, 18), Position = UDim2.new(1, -64, 0, 1), BackgroundColor3 = ROW,
-        BackgroundTransparency = 0.06, BorderSizePixel = 0, AutoButtonColor = false, Font = Enum.Font.GothamBold,
-        TextSize = 9, TextColor3 = TEXT, Text = "заново", ZIndex = 7 }, pgTop)
-    corner(pgRb, 6)
-    pgRb.MouseButton1Click:Connect(function() pgReset() end)
-    pgRb.MouseEnter:Connect(function() tween(pgRb, { BackgroundColor3 = ACCENT, TextColor3 = BG }, 0.1) end)
-    pgRb.MouseLeave:Connect(function() tween(pgRb, { BackgroundColor3 = ROW, TextColor3 = TEXT }, 0.12) end)
-
-    S.pgBoard = create("Frame", { Size = UDim2.new(1, -2, 1, -26), BackgroundColor3 = BG2, BackgroundTransparency = 0.2,
-        BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 7 }, S.panel)
-    corner(S.pgBoard, 8)
-    create("Frame", { Size = UDim2.new(0, 2, 1, -16), Position = UDim2.fromScale(0.5, 0.5),
-        AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = STROKE, BackgroundTransparency = 0.45, BorderSizePixel = 0, ZIndex = 8 }, S.pgBoard)
-    S.pgPF = create("Frame", { Size = UDim2.fromScale(0.018, 0.18), Position = UDim2.fromScale(0.025, 0.5),
-        AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = WHITE, BorderSizePixel = 0, ZIndex = 9 }, S.pgBoard)
-    corner(S.pgPF, 4)
-    S.pgEF = create("Frame", { Size = UDim2.fromScale(0.018, 0.18), Position = UDim2.fromScale(0.975, 0.5),
-        AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = BAD, BorderSizePixel = 0, ZIndex = 9 }, S.pgBoard)
-    corner(S.pgEF, 4)
-    S.pgBallF = create("Frame", { Size = UDim2.fromOffset(11, 11), Position = UDim2.fromScale(0.5, 0.5),
-        AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = ACCENT2, BorderSizePixel = 0, ZIndex = 10 }, S.pgBoard)
-    corner(S.pgBallF, 999)
-    S.pgBoard.MouseMoved:Connect(function(_, y)
-        local top = S.pgBoard.AbsolutePosition.Y
-        local h = math.max(S.pgBoard.AbsoluteSize.Y, 1)
-        S.pgPY = math.clamp((y - top) / h, 0.1, 0.9)
-    end)
-    pgReset()
-
     -- Прочее
     S.panel = S.pages.misc
-    section("СЕРВЕР")
-    button("Респавн (H)", function() doRespawn() end, true)
+    section("ЗДОРОВЬЕ")
+    button("Моментальное лечение (H)", function() doHeal() end, true)
+    row("Авто-лечение (50%)", S.autoHeal, function(v) S.autoHeal = v end, 28)
     section("HUD")
     row("FPS / пинг", S.hudOn, function(v) setHud(v) end)
     section("СОХРАНЕНИЕ")
@@ -2215,7 +2131,7 @@ local function build()
         for _, n in ipairs({ "SleepEnforce", "SleepMove", "SleepDash", "SleepCap", "SleepFov" }) do
             pcall(function() RunS:UnbindFromRenderStep(n) end)
         end
-        for _, n in ipairs({ "SleepMenu", "SleepDash", "SleepRespawn", "SleepSnap" }) do pcall(function() CAS:UnbindAction(n) end) end
+        for _, n in ipairs({ "SleepMenu", "SleepDash", "SleepHeal" }) do pcall(function() CAS:UnbindAction(n) end) end
         pcall(espClear)
         if S.ourSky then pcall(function() S.ourSky:Destroy() end) end
         if S.partsFolder then for _, o in ipairs(S.partsFolder:GetChildren()) do pcall(function() o:Destroy() end) end end
@@ -2236,16 +2152,10 @@ pcall(function()
     end, false, Enum.ContextActionPriority.High.Value, Enum.KeyCode.Z)
 end)
 pcall(function()
-    CAS:BindActionAtPriority("SleepRespawn", function(_, state)
+    CAS:BindActionAtPriority("SleepHeal", function(_, state)
         if state ~= Enum.UserInputState.Begin or UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
-        doRespawn() return Enum.ContextActionResult.Sink
+        doHeal() return Enum.ContextActionResult.Sink
     end, false, Enum.ContextActionPriority.High.Value, Enum.KeyCode.H)
-end)
-pcall(function()
-    CAS:BindActionAtPriority("SleepSnap", function(_, state)
-        if state ~= Enum.UserInputState.Begin or UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
-        doSnap() return Enum.ContextActionResult.Sink
-    end, false, Enum.ContextActionPriority.High.Value, S.snapKey)
 end)
 
 --===================== применение сохранения =====================
@@ -2256,7 +2166,9 @@ if S.cfg then
             if type(c.dashKey) == "string" and Enum.KeyCode[c.dashKey] then S.dashKey = Enum.KeyCode[c.dashKey] end
             if type(c.dashDist) == "number" then S.dashDist = c.dashDist end
             if type(c.dashCool) == "number" then S.dashCool = c.dashCool end
-            if type(c.spinSpeed) == "number" then S.spinSpeed = c.spinSpeed end
+            if type(c.parryRange) == "number" then S.parryRange = c.parryRange end
+            if type(c.parryDelay) == "number" then S.parryDelay = c.parryDelay end
+            if type(c.parryCool) == "number" then S.parryCool = c.parryCool end
             if type(c.espFill) == "number" then S.espFill = c.espFill end
             if type(c.espOutline) == "boolean" then S.espOutline = c.espOutline end
             if type(c.fov) == "number" then S.fovOffset = c.fov end
@@ -2273,7 +2185,8 @@ if S.cfg then
                 S.skyOutdoor = S.skyAmbient
             end
             if c.parryAggro == false then S.parryAggro = false end
-            if c.snapOn then S.snapOn = true end
+            if c.parrySpam == false then S.parrySpam = false end
+            if c.autoHeal then S.autoHeal = true end
             if type(c.hudX) == "number" and type(c.hudY) == "number" then
                 S.hudPos = Vector2.new(c.hudX, c.hudY)
                 if S.hudFrame then S.hudFrame.Position = UDim2.fromOffset(c.hudX, c.hudY) end
@@ -2284,7 +2197,6 @@ if S.cfg then
             if c.protect then S.protectParts = true end
             if c.godHealth then S.godHealth = true end
             if c.hudOn then setHud(true) end
-            if c.spinOn then setSpin(true) end
             if c.dashOn then S.dashOn = true bindDash() end
             if c.espOn then setEsp(true) end
             if c.boost then S.boost = true syncFps() end
