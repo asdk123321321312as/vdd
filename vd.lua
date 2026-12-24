@@ -1,4 +1,4 @@
-local VERSION = "2.1.0"
+local VERSION = "3.0.0"
 
 --===================== фатал =====================
 local function showFatal(msg)
@@ -119,8 +119,10 @@ local S = {
     orig = {}, killedFx = {}, killedParts = {}, killedShadow = {}, killedTex = {},
     matSaved = setmetatable({}, { __mode = "k" }),
 
-    parryOn = false, parryRange = 14, parryDelay = 0.05, parryCool = 0.18, parryCd = 0, parrySpam = true,
-    parryAggro = true, parryLmb = false, parryScanAt = 0,
+    parryOn = false, parryHeld = false, parryInZone = false, parryKey = Enum.KeyCode.E,
+    parryRange = 14, parryDelay = 0.05, parryCool = 0.18, parryCd = 0, parrySpam = false,
+    parryAggro = true, parryLmb = false, parryRing = true, parryCapturing = false,
+    ringAt = 0, ringY = nil,
 
     healBusy = false, autoHeal = false,
 
@@ -191,6 +193,7 @@ local function saveNow()
         hudOn = S.hudOn, hudX = S.hudPos and S.hudPos.X or nil, hudY = S.hudPos and S.hudPos.Y or nil,
         protect = S.protectParts, godHealth = S.godHealth, fb = S.fbOn,
         parryOn = S.parryOn, parryAggro = S.parryAggro, parrySpam = S.parrySpam, parryLmb = S.parryLmb,
+        parryKey = S.parryKey.Name, parryRing = S.parryRing,
         parryRange = S.parryRange, parryDelay = S.parryDelay, parryCool = S.parryCool,
         autoHeal = S.autoHeal,
     }
@@ -449,7 +452,6 @@ local function speedHum()
     return hum, hum.RootPart
 end
 
--- угловая скорость камеры: главный признак штрафа в повороте
 local function tickYaw(dt)
     local cam = WS.CurrentCamera
     if not cam then S.yawRate = 0 return end
@@ -492,7 +494,6 @@ local function moveStep(dt)
     tickYaw(dt)
 
     local cur = hum.WalkSpeed
-    -- скорость меняет кто-то кроме нас — запоминаем как намерение игры
     if S.lastWrite == nil or math.abs(cur - S.lastWrite) > 0.02 then
         S.gameSpeed = cur
         S.lastWrite = nil
@@ -505,7 +506,6 @@ local function moveStep(dt)
     local turning = S.yawRate > 0.5 and moving
 
     if g > S.baseSpeed + 0.3 then
-        -- настоящий рывок/спринт — поднимаем базу сразу
         S.baseSpeed, S.lowSince, S.holdUntil = g, nil, nil
     elseif g < S.baseSpeed - 0.3 then
         S.lowSince = S.lowSince or now
@@ -605,19 +605,19 @@ local function bindDash()
         end, false, Enum.ContextActionPriority.High.Value, S.dashKey)
     end)
 end
-local function captureKey(cb)
-    if S.dashCapturing then return end
-    S.dashCapturing = true
+local function captureKey(cb, flagName)
+    if S[flagName] then return end
+    S[flagName] = true
     local conn
-    local function stop() S.dashCapturing = false if conn then pcall(function() conn:Disconnect() end) end end
+    local function stop() S[flagName] = false if conn then pcall(function() conn:Disconnect() end) end end
     conn = UIS.InputBegan:Connect(function(input)
-        if not S.dashCapturing or input.UserInputType ~= Enum.UserInputType.Keyboard then return end
+        if not S[flagName] or input.UserInputType ~= Enum.UserInputType.Keyboard then return end
         if input.KeyCode == Enum.KeyCode.Unknown then return end
         stop()
         if input.KeyCode == Enum.KeyCode.Escape then return end
         cb(input.KeyCode)
     end)
-    task.delay(6, function() if S.dashCapturing then stop() end end)
+    task.delay(6, function() if S[flagName] then stop() end end)
 end
 
 --===================== защита =====================
@@ -1186,27 +1186,19 @@ local HEAL_REM = { "heal", "med", "bandage", "consume", "аптеч", "бинт"
 
 local function refreshRemotes()
     S.remAt = os.clock()
-    local parry, atk = {}, {}
+    local parry, atk, heal = {}, {}, {}
     for _, d in ipairs(RS:GetDescendants()) do
         if d:IsA("RemoteEvent") or d:IsA("UnreliableRemoteEvent") or d:IsA("RemoteFunction") then
             local nl = d.Name:lower()
             if hasKey(nl, PARRY_REM) then table.insert(parry, d) end
             if hasKey(nl, PARRY_ATK) then table.insert(atk, d) end
+            if hasKey(nl, HEAL_REM) then table.insert(heal, d) end
         end
     end
-    S.remCache = { parry = parry, atk = atk, heal = S.remCache.heal }
+    S.remCache = { parry = parry, atk = atk, heal = heal }
 end
 local function remotes(name)
-    if os.clock() - S.remAt > 20 or not S.remCache[name] then
-        pcall(refreshRemotes)
-        local heal = {}
-        for _, d in ipairs(RS:GetDescendants()) do
-            if d:IsA("RemoteEvent") or d:IsA("RemoteFunction") then
-                if hasKey(d.Name:lower(), HEAL_REM) then table.insert(heal, d) end
-            end
-        end
-        S.remCache.heal = heal
-    end
+    if os.clock() - S.remAt > 20 or not S.remCache[name] then pcall(refreshRemotes) end
     return S.remCache[name] or {}
 end
 local function guiButtons(keys)
@@ -1277,7 +1269,6 @@ local function weaponTool()
     end
     return nil, false
 end
-
 local function rootOf(p)
     local c = p and p.Character
     local h = c and c:FindFirstChildOfClass("Humanoid")
@@ -1292,26 +1283,104 @@ local function armedPlr(p)
     end
     return false
 end
-
--- ближайшая угроза: приоритет убийце и тем, у кого оружие в руках
-local function nearestThreat()
+local function distToRoot(r)
+    local _, mine = speedHum()
+    if not r or not mine then return math.huge end
+    return (r.Position - mine.Position).Magnitude
+end
+-- цель зоны: убийца, если известен, иначе ближайший вооружённый
+local function zoneTarget()
     local _, mine = speedHum()
     if not mine then return nil, math.huge end
-    local killer = killerPlr()
+    local k = killerPlr()
+    if k then
+        local r = rootOf(k)
+        if r then return k, (r.Position - mine.Position).Magnitude end
+    end
     local best, bd, bsc = nil, math.huge, math.huge
     for _, p in ipairs(Players:GetPlayers()) do
         if p ~= LP then
             local r = rootOf(p)
             if r then
                 local d = (r.Position - mine.Position).Magnitude
-                local sc = d
-                if p == killer then sc = sc - 5 end
-                if armedPlr(p) then sc = sc - 4 end
+                local sc = d - (armedPlr(p) and 4 or 0)
                 if sc < bsc then best, bd, bsc = p, d, sc end
             end
         end
     end
     return best, bd
+end
+
+-- круг радиуса на земле
+local RING_N = 30
+local ringSegs, ringFill, ringFolder = {}, nil, nil
+local function ringEnsure()
+    if ringFolder and ringFolder.Parent then return end
+    local f = Instance.new("Folder")
+    f.Name = "SleepRing"
+    f.Parent = WS
+    ringFolder = f
+    table.clear(ringSegs)
+    local fill = Instance.new("Part")
+    fill.Name = "SleepRingFill"
+    fill.Shape = Enum.PartType.Cylinder
+    fill.Anchored, fill.CanCollide, fill.CanQuery, fill.CanTouch, fill.CastShadow = true, false, false, false, false
+    fill.Material = Enum.Material.Neon
+    fill.Color = ACCENT
+    fill.Transparency = 0.93
+    fill.Size = Vector3.new(0.06, 28, 28)
+    fill.Parent = f
+    ringFill = fill
+    for i = 1, RING_N do
+        local p = Instance.new("Part")
+        p.Name = "SleepRingSeg"
+        p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.CastShadow = true, false, false, false, false
+        p.Material = Enum.Material.Neon
+        p.Color = ACCENT
+        p.Transparency = 0.2
+        p.Size = Vector3.new(0.4, 0.08, 0.16)
+        p.Parent = f
+        ringSegs[i] = p
+    end
+end
+local function ringUpdate()
+    if not (S.parryOn and S.parryHeld and S.parryRing) then
+        if ringFolder and ringFolder.Parent then ringFolder.Parent = nil end
+        return
+    end
+    ringEnsure()
+    if ringFolder.Parent ~= WS then ringFolder.Parent = WS end
+    local hum, root = speedHum()
+    if not root then return end
+    local now = os.clock()
+    if now - S.ringAt > 0.12 then
+        S.ringAt = now
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = { LP.Character, ringFolder }
+        local hit = WS:Raycast(root.Position, Vector3.new(0, -14, 0), params)
+        S.ringY = hit and (hit.Position.Y + 0.08) or (root.Position.Y - 3)
+    end
+    local center = Vector3.new(root.Position.X, S.ringY or (root.Position.Y - 3), root.Position.Z)
+    local r = math.max(S.parryRange, 1)
+    local col = S.parryInZone and BAD or ACCENT
+    if ringFill then
+        ringFill.CFrame = CFrame.new(center) * CFrame.Angles(0, 0, math.rad(90))
+        ringFill.Size = Vector3.new(0.06, r * 2, r * 2)
+        ringFill.Color = col
+    end
+    local arc = (2 * math.pi * r) / RING_N * 1.25
+    for i = 1, RING_N do
+        local p = ringSegs[i]
+        local a = ((i - 1) / RING_N) * math.pi * 2
+        local pos = center + Vector3.new(math.cos(a), 0, math.sin(a)) * r
+        p.Size = Vector3.new(arc, 0.08, 0.16)
+        p.CFrame = CFrame.lookAt(pos, Vector3.new(center.X, pos.Y, center.Z))
+        p.Color = col
+    end
+end
+if not pcall(function() RunS:BindToRenderStep("SleepRing", Enum.RenderPriority.Camera.Value - 1, ringUpdate) end) then
+    track(RunS.RenderStepped:Connect(ringUpdate))
 end
 
 function doParry(force)
@@ -1344,12 +1413,10 @@ local function fireParry(force)
     task.spawn(function() pcall(doParry, force) end)
 end
 
-local ATTACK_KEYS = { "slash", "attack", "stab", "swing", "swipe", "lunge", "hit", "chop", "cut", "punch", "удар", "атак" }
+local ATTACK_KEYS = { "slash", "attack", "stab", "swing", "swipe", "lunge", "hit", "chop", "cut", "punch", "удар", "атак", "замах" }
 local ATTACK_SKIP = { "toolnone", "toolidle", "idle", "equip", "unequip", "walk", "run", "sprint", "jump", "fall", "land", "climb", "sit" }
-
 local function isAttackAnim(name, id)
-    local s = (name or "") .. " " .. (id or "")
-    s = s:lower()
+    local s = ((name or "") .. " " .. (id or "")):lower()
     for i = 1, #ATTACK_SKIP do
         if s:find(ATTACK_SKIP[i], 1, true) then
             for k = 1, #ATTACK_KEYS do
@@ -1371,13 +1438,12 @@ local function attachAnim(p)
     if not anim or parryAnims[p] == anim then return end
     parryAnims[p] = anim
     track(anim.AnimationPlayed:Connect(function(tr)
-        if not S.parryOn then return end
+        if not S.parryOn or not S.parryHeld then return end
         if tr.Length and tr.Length > 3 then return end
         if not isAttackAnim(tr.Name, tr.Animation and tr.Animation.AnimationId) then return end
         local r = rootOf(p)
-        local _, mine = speedHum()
-        if not r or not mine then return end
-        if (r.Position - mine.Position).Magnitude > S.parryRange + 4 then return end
+        if not r then return end
+        if distToRoot(r) > S.parryRange + 2 then return end
         task.delay(S.parryDelay, function() pcall(doParry) end)
     end))
 end
@@ -1394,38 +1460,75 @@ end
 for _, p in ipairs(Players:GetPlayers()) do if p ~= LP then hookAnims(p) end end
 track(Players.PlayerAdded:Connect(hookAnims))
 
--- ЛКМ в радиусе угрозы = парри
+-- звук замаха рядом
+local SWING_SND = { "swing", "slash", "stab", "whoosh", "attack", "удар", "замах", "cut" }
+track(WS.DescendantAdded:Connect(function(d)
+    if not S.parryOn or not S.parryHeld or not S.parryInZone then return end
+    if not d:IsA("Sound") then return end
+    if not hasKey(d.Name, SWING_SND) then return end
+    local c = d:FindFirstAncestorOfClass("Model")
+    if not c or c == LP.Character then return end
+    if not c:FindFirstChildOfClass("Humanoid") then return end
+    task.delay(S.parryDelay, function() pcall(doParry) end)
+end))
+
+-- ЛКМ в зоне
 track(UIS.InputBegan:Connect(function(i, gp)
     if gp then return end
     if i.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
     if not S.parryOn or not S.parryLmb then return end
     if UIS:GetFocusedTextBox() then return end
-    local _, d = nearestThreat()
+    local _, d = zoneTarget()
     if d <= S.parryRange then fireParry() end
 end))
+
+local function bindParry()
+    pcall(function() CAS:UnbindAction("SleepParry") end)
+    S.parryHeld = false
+    if not S.parryOn then return end
+    pcall(function()
+        CAS:BindActionAtPriority("SleepParry", function(_, state)
+            if S.parryCapturing or UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
+            if state == Enum.UserInputState.Begin then
+                S.parryHeld = true
+                S.parryCd = 0
+                S.ringAt = 0
+            elseif state == Enum.UserInputState.End or state == Enum.UserInputState.Cancel then
+                S.parryHeld = false
+            end
+            return Enum.ContextActionResult.Pass
+        end, false, Enum.ContextActionPriority.High.Value, S.parryKey)
+    end)
+end
 
 task.spawn(function()
     local lastAttach = 0
     while true do
-        task.wait(S.parryOn and 0.05 or 0.3)
+        task.wait(S.parryOn and 0.06 or 0.3)
         if S.parryOn then
             local now = os.clock()
             if now - lastAttach > 2 then
                 lastAttach = now
                 for _, p in ipairs(Players:GetPlayers()) do if p ~= LP then pcall(attachAnim, p) end end
             end
-            local target, d = nearestThreat()
-            if target and d <= S.parryRange then
-                local r = rootOf(target)
-                local _, mine = speedHum()
-                if r and mine then
-                    -- сближение на скорости = замах/рывок в нашу сторону
-                    local toward = (mine.Position - r.Position).Unit
-                    local closing = (r.AssemblyLinearVelocity - mine.AssemblyLinearVelocity):Dot(toward)
-                    if closing > 16 then fireParry() end
+            if S.parryHeld then
+                local target, d = zoneTarget()
+                S.parryInZone = target ~= nil and d <= S.parryRange
+                if S.parryInZone then
+                    local r = rootOf(target)
+                    local _, mine = speedHum()
+                    if r and mine then
+                        local toward = (mine.Position - r.Position).Unit
+                        local closing = (r.AssemblyLinearVelocity - mine.AssemblyLinearVelocity):Dot(toward)
+                        if closing > 15 then fireParry() end
+                    end
+                    if S.parrySpam then fireParry() end
                 end
-                if S.parrySpam then fireParry() end
+            else
+                S.parryInZone = false
             end
+        else
+            S.parryHeld, S.parryInZone = false, false
         end
     end
 end)
@@ -1446,38 +1549,52 @@ local function findHealTool()
     end
     return nil, false
 end
-
+local function fireShapes(r)
+    local c = LP.Character
+    local hum = c and c:FindFirstChildOfClass("Humanoid")
+    local sets = { {}, { c }, { hum }, { c, hum }, { LP }, { hum, c } }
+    for i = 1, #sets do
+        local a = sets[i]
+        pcall(function()
+            if r:IsA("RemoteFunction") then
+                r:InvokeServer(table.unpack(a))
+            else
+                r:FireServer(table.unpack(a))
+            end
+        end)
+    end
+end
 function doHeal()
     if S.healBusy then return end
     local c = LP.Character
     local hum = c and c:FindFirstChildOfClass("Humanoid")
     if not hum or hum.Health <= 0 then return end
     S.healBusy = true
-
-    if hum.Health < hum.MaxHealth then pcall(function() hum.Health = hum.MaxHealth end) end
+    status("лечение")
 
     local tool, equipped = findHealTool()
-    if not tool then
-        fireList(remotes("heal"))
-        for _, b in ipairs(guiButtons(HEAL_REM)) do clickBtn(b) end
-        status("лечение (без аптечки)", WARN)
-        task.delay(0.5, function() S.healBusy = false end)
-        return
-    end
-    if not equipped then
+    if tool and not equipped then
         local cur = c:FindFirstChildWhichIsA("Tool")
-        if cur and not hasKey(cur.Name, HEAL_KEYS) then pcall(function() hum:UnequipTools() end) end
+        if cur and cur ~= tool then pcall(function() hum:UnequipTools() end) task.wait(0.08) end
         pcall(function() hum:EquipTool(tool) end)
-        task.wait(0.1)
+        task.wait(0.15)
     end
-    status("лечение")
+    local target = tool or c:FindFirstChildWhichIsA("Tool")
+
     task.spawn(function()
-        for _ = 1, 14 do
-            if not tool.Parent or LP.Character ~= c then break end
-            if tool.Enabled then pcall(function() tool:Activate() end) end
+        for _ = 1, 12 do
+            if LP.Character ~= c then break end
+            if target and target.Parent and target.Enabled then pcall(function() target:Activate() end) end
+            if target then
+                for _, d in ipairs(target:GetDescendants()) do
+                    if d:IsA("RemoteEvent") or d:IsA("RemoteFunction") then fireShapes(d) end
+                end
+                local pp = target:FindFirstChildWhichIsA("ProximityPrompt", true)
+                if pp and fireproximityprompt then pcall(fireproximityprompt, pp) end
+            end
+            for _, r in ipairs(remotes("heal")) do fireShapes(r) end
             rightClick()
-            fireList(remotes("heal"))
-            task.wait(0.08)
+            task.wait(0.1)
         end
         for _, b in ipairs(guiButtons(HEAL_REM)) do clickBtn(b) end
         S.healBusy = false
@@ -2107,7 +2224,7 @@ local function build()
     slider("Перезарядка", 0.2, 1.5, S.dashCool, function(v) S.dashCool = v end, 0.1, function(v) return string.format("%.1f", v) .. "с" end)
     local dkBtn = button("Клавиша дэша: " .. S.dashKey.Name, function()
         status("нажми клавишу")
-        captureKey(function(k) S.dashKey = k dkBtn.Text = "Клавиша дэша: " .. k.Name bindDash() end)
+        captureKey(function(k) S.dashKey = k dkBtn.Text = "Клавиша дэша: " .. k.Name bindDash() end, "dashCapturing")
     end)
     section("ПОВОРОТЫ")
     row("Убрать замедление в поворотах", CONFIG.turnFix, function(v) setTurnFix(v) status(v and "штраф поворота снят" or "штраф поворота обычный") end)
@@ -2164,12 +2281,21 @@ local function build()
     -- Парри
     S.panel = S.pages.parry
     section("AUTO PARRY DAGGER")
-    row("Авто-парри", S.parryOn, function(v) S.parryOn = v status(v and "парри вкл" or "парри выкл") end)
-    slider("Радиус", 4, 40, S.parryRange, function(v) S.parryRange = v end, 1)
-    row("Парри по ЛКМ в радиусе", S.parryLmb, function(v) S.parryLmb = v end, 28)
-    row("Спам (держать дистанцию)", S.parrySpam, function(v) S.parrySpam = v end, 28)
+    row("Авто-парри (удержание)", S.parryOn, function(v)
+        S.parryOn = v
+        bindParry()
+        status(v and "парри вкл" or "парри выкл")
+    end)
+    local pkBtn = button("Клавиша: " .. S.parryKey.Name, function()
+        status("нажми клавишу")
+        captureKey(function(k) S.parryKey = k pkBtn.Text = "Клавиша: " .. k.Name bindParry() end, "parryCapturing")
+    end)
+    slider("Радиус зоны", 4, 40, S.parryRange, function(v) S.parryRange = v end, 1)
+    row("Показывать круг", S.parryRing, function(v) S.parryRing = v end, 28)
+    row("Спам в зоне", S.parrySpam, function(v) S.parrySpam = v end, 28)
     row("Агрессия (атака тоже)", S.parryAggro, function(v) S.parryAggro = v end, 28)
-    slider("Задержка по анимации", 0, 0.4, S.parryDelay, function(v) S.parryDelay = v end, 0.01,
+    row("Парри по ЛКМ в зоне", S.parryLmb, function(v) S.parryLmb = v end, 28)
+    slider("Задержка по замаху", 0, 0.4, S.parryDelay, function(v) S.parryDelay = v end, 0.01,
         function(v) return string.format("%.2f", v) .. "с" end)
     slider("Перезарядка", 0.08, 0.6, S.parryCool, function(v) S.parryCool = v end, 0.01,
         function(v) return string.format("%.2f", v) .. "с" end)
@@ -2237,8 +2363,6 @@ local function build()
     -- Прочее
     S.panel = S.pages.misc
     section("ЗДОРОВЬЕ")
-    button("Моментальное лечение (H)", function() doHeal() end, true)
-    row("Авто-лечение (50%)", S.autoHeal, function(v) S.autoHeal = v end, 28)
     row("Бессмертие (локально)", S.godHealth, function(v) S.godHealth = v status(v and "бессмертие вкл" or "бессмертие выкл") end, 28)
     section("ЗАЩИТА")
     row("Не трогают kill-блоки", S.protectParts, function(v) setProtect(v) status(v and "защита вкл" or "защита выкл") end, 28)
@@ -2272,12 +2396,13 @@ local function build()
     end))
 
     S.gui.Destroying:Connect(function()
-        for _, n in ipairs({ "SleepEnforce", "SleepMove", "SleepDash", "SleepCap", "SleepFov" }) do
+        for _, n in ipairs({ "SleepEnforce", "SleepMove", "SleepDash", "SleepCap", "SleepFov", "SleepRing" }) do
             pcall(function() RunS:UnbindFromRenderStep(n) end)
         end
-        for _, n in ipairs({ "SleepMenu", "SleepDash", "SleepHeal" }) do pcall(function() CAS:UnbindAction(n) end) end
+        for _, n in ipairs({ "SleepMenu", "SleepDash", "SleepHeal", "SleepParry" }) do pcall(function() CAS:UnbindAction(n) end) end
         pcall(espClear)
         if S.ourSky then pcall(function() S.ourSky:Destroy() end) end
+        if ringFolder then pcall(function() ringFolder:Destroy() end) end
         if S.partsFolder then for _, o in ipairs(S.partsFolder:GetChildren()) do pcall(function() o:Destroy() end) end end
     end)
 end
@@ -2308,11 +2433,13 @@ if S.cfg then
         local c = S.cfg
         pcall(function()
             if type(c.dashKey) == "string" and Enum.KeyCode[c.dashKey] then S.dashKey = Enum.KeyCode[c.dashKey] end
+            if type(c.parryKey) == "string" and Enum.KeyCode[c.parryKey] then S.parryKey = Enum.KeyCode[c.parryKey] end
             if type(c.dashDist) == "number" then S.dashDist = c.dashDist end
             if type(c.dashCool) == "number" then S.dashCool = c.dashCool end
             if type(c.parryRange) == "number" then S.parryRange = c.parryRange end
             if type(c.parryDelay) == "number" then S.parryDelay = c.parryDelay end
             if type(c.parryCool) == "number" then S.parryCool = c.parryCool end
+            if c.parryRing == false then S.parryRing = false end
             if type(c.espFill) == "number" then S.espFill = c.espFill end
             if type(c.espOutline) == "boolean" then S.espOutline = c.espOutline end
             if type(c.fov) == "number" then S.fovOffset = c.fov end
@@ -2329,7 +2456,7 @@ if S.cfg then
                 S.skyOutdoor = S.skyAmbient
             end
             if c.parryAggro == false then S.parryAggro = false end
-            if c.parrySpam == false then S.parrySpam = false end
+            if c.parrySpam then S.parrySpam = true end
             if c.parryLmb then S.parryLmb = true end
             if c.autoHeal then S.autoHeal = true end
             if type(c.hudX) == "number" and type(c.hudY) == "number" then
