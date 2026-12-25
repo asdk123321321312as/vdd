@@ -1,4 +1,4 @@
-local VERSION = "4.0.0"
+local VERSION = "4.0.1"
 
 --===================== фатал =====================
 local function showFatal(msg)
@@ -146,6 +146,7 @@ S.savedCharMesh = setmetatable({}, { __mode = "k" })
 
 --===================== общие хелперы =====================
 local function tween(o, props, t, style, dir)
+    if not o then return end
     TweenS:Create(o, TweenInfo.new(t or 0.16, style or Enum.EasingStyle.Quart, dir or Enum.EasingDirection.Out), props):Play()
 end
 local function status(text, color)
@@ -254,7 +255,7 @@ end
 
 --===================== свойства / голова =====================
 local function hookPart(p)
-    if S.hooked[p] then return end
+    if not p or S.hooked[p] then return end
     S.hooked[p] = true
     track(p:GetPropertyChangedSignal("Transparency"):Connect(function()
         if S.hidingNow then return end
@@ -1082,9 +1083,9 @@ local function espRefreshColors()
 end
 local function espPromptMatch(d)
     local pp = d:FindFirstChildOfClass("ProximityPrompt")
-    if not pp then return end
+    if not pp then return false end
     local t = ((pp.ActionText or "") .. " " .. (pp.ObjectText or "")):lower()
-    return t:find("vault") or t:find("перел") or t:find("climb") or t:find("прыг") or t:find("окн")
+    return t:find("vault") ~= nil or t:find("перел") ~= nil or t:find("climb") ~= nil or t:find("прыг") ~= nil or t:find("окн") ~= nil
 end
 local function espCheckInst(d)
     if not S.espOn or not d or not d.Parent then return end
@@ -1149,7 +1150,6 @@ task.spawn(function()
         end
     end
 end)
--- постоянный досканирующий проход
 task.spawn(function()
     local cursor, list, at = 1, {}, 0
     while true do
@@ -1393,7 +1393,6 @@ if not pcall(function() RunS:BindToRenderStep("SleepRing", Enum.RenderPriority.C
     track(RunS.RenderStepped:Connect(ringUpdate))
 end
 
--- нажатие даггера: несколько путей сразу, чтобы сервер точно принял
 function doParry(force)
     if not force and os.clock() < S.parryCd then return end
     S.parryCd = os.clock() + S.parryCool
@@ -1467,7 +1466,6 @@ end
 local parryAnims = setmetatable({}, { __mode = "k" })
 local watchedTools = setmetatable({}, { __mode = "k" })
 
--- слой 1: анимации
 local function attachAnim(p)
     local hum = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
     local anim = hum and hum:FindFirstChildOfClass("Animator")
@@ -1500,10 +1498,9 @@ local function hookAnims(p)
         pcall(attachAnim, p)
     end)
 end
-for _, p in ipairs(Players:GetPlayers()) do if p ~= LP then hookAnims(p) end end
-track(Players.PlayerAdded:Connect(hookAnims))
+for _, p in ipairs(Players:GetPlayers()) do if p ~= LP then pcall(hookAnims, p) end end
+track(Players.PlayerAdded:Connect(function(p) pcall(hookAnims, p) end))
 
--- слой 2: инструменты (заблокировался после удара = удар) и слой 3: новые объекты/звуки
 track(WS.DescendantAdded:Connect(function(d)
     if not S.parryOn or not S.parryHeld or not S.parryInZone then return end
 
@@ -1559,7 +1556,6 @@ local function bindParry()
     end)
 end
 
--- слой 4: рывок в нашу сторону, слой 5: дожимание в зоне
 task.spawn(function()
     local lastAttach = 0
     while true do
@@ -1669,7 +1665,7 @@ local function watchChar(char)
     S.watched[char] = true
     S.cmTries[char], S.charMode[char] = nil, nil
     S.baseSpeed, S.lowSince, S.lastWrite = nil, nil, nil
-    enforce()
+    pcall(enforce)
     for _, d in ipairs({ 0.3, 0.8, 1.6 }) do task.delay(d, enforce) end
     track(char.DescendantAdded:Connect(function(d)
         if d:IsA("BasePart") then
@@ -1678,7 +1674,7 @@ local function watchChar(char)
         end
     end))
     track(char.ChildAdded:Connect(function(d)
-        if d:IsA("CharacterMesh") and d.BodyPart == Enum.BodyPart.RightLeg and CONFIG.korbloxRight and not d.Name:Match and not d.Name:match("^SleepKorblox") then
+        if d:IsA("CharacterMesh") and d.BodyPart == Enum.BodyPart.RightLeg and CONFIG.korbloxRight and not d.Name:match("^SleepKorblox") then
             pcall(function() d:Destroy() end)
         end
     end))
@@ -1701,14 +1697,14 @@ local function watchChar(char)
         track(hum.Died:Connect(function() task.delay(0.6, enforce) end))
     end
 end
-if LP.Character then watchChar(LP.Character) end
-track(LP.CharacterAdded:Connect(watchChar))
+if LP.Character then pcall(watchChar, LP.Character) end
+track(LP.CharacterAdded:Connect(function(c) pcall(watchChar, c) end))
 task.spawn(function()
     while true do
         task.wait(0.7)
         local c = myChar()
-        if c and not S.watched[c] then watchChar(c) end
-        if LP.Character and not S.watched[LP.Character] then watchChar(LP.Character) end
+        if c and not S.watched[c] then pcall(watchChar, c) end
+        if LP.Character and not S.watched[LP.Character] then pcall(watchChar, LP.Character) end
     end
 end)
 
