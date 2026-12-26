@@ -1,4 +1,4 @@
-local VERSION = "4.1.1"
+local VERSION = "4.1.2"
 
 --===================== фатал =====================
 local function showFatal(msg)
@@ -1127,7 +1127,9 @@ task.spawn(function()
         if not on then
             if next(S.espMap) then pespClearAll() end
         else
-            local _, origin = speedHum()
+            local originPos
+            local _, rootNow = speedHum()
+            if rootNow then originPos = rootNow.Position end
             for p, e in pairs(S.espMap) do
                 if not p.Parent or p == LP or not p.Character or e.char ~= p.Character then pespClearEntry(p) end
             end
@@ -1140,7 +1142,7 @@ task.spawn(function()
                         pespPaint(p)
                         if e.label then
                             local r = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
-                            local d = (r and origin) and math.floor((r.Position - origin).Magnitude + 0.5) or 0
+                            local d = (r and originPos) and math.floor((r.Position - originPos).Magnitude + 0.5) or 0
                             e.label.Text = (p == S.killerRef and "УБИЙЦА  " or "") .. p.Name .. "  [" .. d .. "м]"
                         end
                     end
