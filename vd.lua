@@ -1,4 +1,4 @@
-local VERSION = "4.1.0"
+local VERSION = "4.1.1"
 
 --===================== фатал =====================
 local function showFatal(msg)
@@ -120,7 +120,7 @@ local S = {
     matSaved = setmetatable({}, { __mode = "k" }),
 
     -- парри (зона + ПКМ)
-    parryOn = false, parryHeld = false, parryInZone = false, parryKey = Enum.KeyCode.E,
+    parryOn = false, parryHeld = false, parryHold = false, parryInZone = false, parryKey = Enum.KeyCode.E,
     parryRange = 14, parryDelay = 0.02, parryCool = 0.12, parryCd = 0,
     parryLmb = false, parryRing = true, parryCapturing = false,
     ringAt = 0, ringY = nil,
@@ -197,7 +197,7 @@ local function saveNow()
         partsOff = S.partsOff, texOff = S.texOff, cap = S.cap, fov = S.fovOffset,
         hudOn = S.hudOn, hudX = S.hudPos and S.hudPos.X or nil, hudY = S.hudPos and S.hudPos.Y or nil,
         protect = S.protectParts, godHealth = S.godHealth, fb = S.fbOn,
-        parryOn = S.parryOn, parryLmb = S.parryLmb,
+        parryOn = S.parryOn, parryLmb = S.parryLmb, parryHold = S.parryHold,
         parryKey = S.parryKey.Name, parryRing = S.parryRing,
         parryRange = S.parryRange, parryDelay = S.parryDelay, parryCool = S.parryCool,
         autoHeal = S.autoHeal,
@@ -1290,7 +1290,8 @@ end
 
 function doParry(force)
     if not force then
-        if not S.parryOn or not S.parryHeld then return end
+        if not S.parryOn then return end
+        if S.parryHold and not S.parryHeld then return end
         if (S.killerDist or math.huge) > S.parryRange then return end
     end
     if os.clock() < S.parryCd then return end
@@ -1312,7 +1313,8 @@ end
 
 -- сигнал "убийца замахнулся"
 local function swingSignal()
-    if not S.parryOn or not S.parryHeld then return end
+    if not S.parryOn then return end
+    if S.parryHold and not S.parryHeld then return end
     if (S.killerDist or math.huge) > S.parryRange then return end
     task.delay(S.parryDelay, function() pcall(doParry) end)
 end
@@ -1339,7 +1341,7 @@ local function attachAnim(p)
     if not anim or parryAnims[p] == anim then return end
     parryAnims[p] = anim
     track(anim.AnimationPlayed:Connect(function(tr)
-        if not S.parryOn or not S.parryHeld then return end
+        if not S.parryOn then return end
         if p ~= S.killerRef then return end
         local len = tr.Length
         if len and len > 3 then return end
@@ -1364,7 +1366,8 @@ track(Players.PlayerAdded:Connect(function(p) pcall(hookAnims, p) end))
 
 -- сам замах: инструмент убийцы, включение/выключение, звуки и эффекты рядом
 track(WS.DescendantAdded:Connect(function(d)
-    if not S.parryOn or not S.parryHeld then return end
+    if not S.parryOn then return end
+    if S.parryHold and not S.parryHeld then return end
 
     if d:IsA("Tool") then
         local c = d.Parent
@@ -1418,6 +1421,7 @@ local function bindParry()
                 S.parryHeld = true
                 S.parryCd = 0
                 S.ringAt = 0
+                fireParry(true)
             elseif state == Enum.UserInputState.End or state == Enum.UserInputState.Cancel then
                 S.parryHeld = false
             end
@@ -1444,7 +1448,7 @@ task.spawn(function()
             else
                 S.killerDist = math.huge
             end
-            S.parryInZone = S.parryHeld and S.killerDist <= S.parryRange
+            S.parryInZone = S.killerDist <= S.parryRange
             local now = os.clock()
             if now - (S.ringAt or 0) > 2 then
                 S.ringAt = now
@@ -1459,6 +1463,7 @@ end)
 -- круг зоны
 local RING_N = 30
 local ringSegs, ringFill, ringFolder = {}, nil, nil
+local lastRay = 0
 local function ringEnsure()
     if ringFolder and ringFolder.Parent then return end
     local f = Instance.new("Folder")
@@ -1489,7 +1494,7 @@ local function ringEnsure()
     end
 end
 local function ringUpdate()
-    if not (S.parryOn and S.parryHeld and S.parryRing) then
+    if not (S.parryOn and S.parryRing) then
         if ringFolder and ringFolder.Parent then ringFolder.Parent = nil end
         return
     end
@@ -1498,15 +1503,13 @@ local function ringUpdate()
     local hum, root = speedHum()
     if not root then return end
     local now = os.clock()
-    if now - S.ringY0 or true then
-        if now - (S.ringAt or 0) > 0.12 or S.ringY == nil then
-            S.ringAt = now
-            local params = RaycastParams.new()
-            params.FilterType = Enum.RaycastFilterType.Exclude
-            params.FilterDescendantsInstances = { LP.Character, ringFolder }
-            local hit = WS:Raycast(root.Position, Vector3.new(0, -14, 0), params)
-            S.ringY = hit and (hit.Position.Y + 0.08) or (root.Position.Y - 3)
-        end
+    if S.ringY == nil or now - lastRay > 0.12 then
+        lastRay = now
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = { LP.Character, ringFolder }
+        local hit = WS:Raycast(root.Position, Vector3.new(0, -14, 0), params)
+        S.ringY = hit and (hit.Position.Y + 0.08) or (root.Position.Y - 3)
     end
     local center = Vector3.new(root.Position.X, S.ringY or (root.Position.Y - 3), root.Position.Z)
     local r = math.max(S.parryRange, 1)
@@ -2276,14 +2279,19 @@ local function build()
     -- Парри
     S.panel = S.pages.parry
     section("ЗОНА + ПКМ")
-    row("Авто-парри (удержание)", S.parryOn, function(v)
+    row("Авто-парри (всегда)", S.parryOn, function(v)
         S.parryOn = v
         bindParry()
         status(v and "парри вкл" or "парри выкл")
     end)
-    local pkBtn = button("Клавиша: " .. S.parryKey.Name, function()
+    row("Только при удержании", S.parryHold, function(v) S.parryHold = v S.parryHeld = false end, 28)
+    local pkBtn = button("Клавиша ручного парри: " .. S.parryKey.Name, function()
         status("нажми клавишу")
-        captureKey(function(k) S.parryKey = k pkBtn.Text = "Клавиша: " .. k.Name bindParry() end, "parryCapturing")
+        captureKey(function(k)
+            S.parryKey = k
+            pkBtn.Text = "Клавиша ручного парри: " .. k.Name
+            bindParry()
+        end, "parryCapturing")
     end)
     slider("Радиус зоны", 4, 40, S.parryRange, function(v) S.parryRange = v end, 1)
     row("Показывать круг", S.parryRing, function(v) S.parryRing = v end, 28)
@@ -2456,6 +2464,7 @@ if S.cfg then
                 S.skyOutdoor = S.skyAmbient
             end
             if c.parryLmb then S.parryLmb = true end
+            if c.parryHold then S.parryHold = true end
             if c.autoHeal then S.autoHeal = true end
             if type(c.hudX) == "number" and type(c.hudY) == "number" then
                 S.hudPos = Vector2.new(c.hudX, c.hudY)
