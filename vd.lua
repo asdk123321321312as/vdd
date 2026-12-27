@@ -1,4 +1,4 @@
-local VERSION = "4.1.2"
+local VERSION = "4.2.0"
 
 --===================== фатал =====================
 local function showFatal(msg)
@@ -11,17 +11,17 @@ local function showFatal(msg)
         local g = Instance.new("ScreenGui")
         g.Name, g.ResetOnSpawn, g.DisplayOrder = "SleepFatal", false, 1000000
         local f = Instance.new("Frame")
-        f.Size, f.Position, f.BackgroundColor3, f.BorderSizePixel = UDim2.new(0, 540, 0, 200), UDim2.fromOffset(20, 20), Color3.fromRGB(10, 16, 26), 0
+        f.Size, f.Position, f.BackgroundColor3, f.BorderSizePixel = UDim2.new(0, 540, 0, 200), UDim2.fromOffset(20, 20), Color3.fromRGB(14, 9, 22), 0
         f.Parent = g
         Instance.new("UICorner", f).CornerRadius = UDim.new(0, 10)
         local t = Instance.new("TextLabel")
         t.Size, t.Position, t.BackgroundTransparency = UDim2.new(1, -16, 1, -16), UDim2.fromOffset(8, 8), 1
         t.Font, t.TextSize, t.TextWrapped, t.TextXAlignment, t.TextYAlignment = Enum.Font.Code, 11, true, Enum.TextXAlignment.Left, Enum.TextYAlignment.Top
-        t.TextColor3 = Color3.fromRGB(170, 215, 255)
+        t.TextColor3 = Color3.fromRGB(200, 170, 255)
         t.Text = "SLEEPSCRIPT ERROR\n\n" .. tostring(msg)
         t.Parent = f
         local b = Instance.new("TextButton")
-        b.Size, b.Position, b.BackgroundColor3, b.TextColor3 = UDim2.fromOffset(70, 20), UDim2.new(1, -78, 1, -26), Color3.fromRGB(28, 52, 84), Color3.fromRGB(220, 240, 255)
+        b.Size, b.Position, b.BackgroundColor3, b.TextColor3 = UDim2.fromOffset(70, 20), UDim2.new(1, -78, 1, -26), Color3.fromRGB(60, 34, 96), Color3.fromRGB(235, 220, 255)
         b.Font, b.TextSize, b.Text = Enum.Font.GothamBold, 10, "закрыть"
         b.Parent = f
         Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
@@ -51,12 +51,16 @@ local CAS = ref(game:GetService("ContextActionService"))
 local Stats = ref(game:GetService("Stats"))
 local RS = ref(game:GetService("ReplicatedStorage"))
 local VIM = ref(game:GetService("VirtualInputManager"))
+local SndS = ref(game:GetService("SoundService"))
 local WS = ref(workspace)
 local LP = Players.LocalPlayer
 local t0 = 0
 while not LP and t0 < 20 do task.wait(0.1) t0 = t0 + 0.1 LP = Players.LocalPlayer end
 if not LP then error("LocalPlayer не найден") end
 if setthreadidentity then pcall(setthreadidentity, 7) end
+
+local INF = math.huge
+local VZERO = Vector3.zero
 
 local function track(c) table.insert(ENV.SleepConns, c) return c end
 local function stealthGui(g)
@@ -69,25 +73,24 @@ local function stealthGui(g)
 end
 
 --===================== палитра =====================
-local ACCENT = Color3.fromRGB(56, 160, 255)
-local ACCENT2 = Color3.fromRGB(178, 224, 255)
-local WHITE = Color3.fromRGB(245, 250, 255)
-local BG = Color3.fromRGB(8, 10, 16)
-local BG2 = Color3.fromRGB(13, 18, 28)
-local ROW = Color3.fromRGB(21, 27, 38)
-local OFF = Color3.fromRGB(47, 57, 74)
-local STROKE = Color3.fromRGB(50, 68, 96)
-local TEXT = Color3.fromRGB(238, 246, 255)
-local SUB = Color3.fromRGB(138, 158, 184)
-local OKC = Color3.fromRGB(128, 226, 176)
-local WARN = Color3.fromRGB(240, 202, 96)
-local BAD = Color3.fromRGB(236, 104, 116)
+local ACCENT = Color3.fromRGB(158, 96, 255)
+local ACCENT2 = Color3.fromRGB(212, 180, 255)
+local WHITE = Color3.fromRGB(246, 242, 255)
+local BG = Color3.fromRGB(9, 7, 14)
+local BG2 = Color3.fromRGB(19, 13, 30)
+local ROW = Color3.fromRGB(28, 21, 41)
+local ROW_HL = Color3.fromRGB(46, 33, 68)
+local OFF = Color3.fromRGB(55, 46, 74)
+local STROKE = Color3.fromRGB(84, 60, 124)
+local TEXT = Color3.fromRGB(240, 235, 255)
+local SUB = Color3.fromRGB(158, 144, 190)
+local OKC = Color3.fromRGB(126, 232, 174)
+local WARN = Color3.fromRGB(240, 200, 96)
+local BAD = Color3.fromRGB(255, 84, 96)
 
-local CYCLE = {
-    Color3.fromRGB(90, 170, 255), Color3.fromRGB(150, 225, 255), Color3.fromRGB(255, 120, 170),
-    Color3.fromRGB(255, 96, 96), Color3.fromRGB(120, 240, 160), Color3.fromRGB(255, 214, 96),
-    Color3.fromRGB(255, 255, 255),
-}
+-- ESP
+local ESP_PLAYER = Color3.fromRGB(190, 110, 255)
+local ESP_KILLER = Color3.fromRGB(255, 58, 70)
 
 local CONFIG = { korbloxRight = false, headless = false, force = true, turnFix = true }
 
@@ -104,11 +107,12 @@ local S = {
     dashActive = false, dashT = 0, dashDur = 0.14, dashSpeed = 0, dashLeft = 0, dashDir = nil,
     dashCapturing = false,
 
+    shOn = false, shSpeed = 62,
+
     lastHp = nil,
 
-    -- ESP игроков / убийцы
     espOn = false, espPlayers = true, espKiller = true, espTag = true,
-    espColorPlayer = CYCLE[1], espFill = 0.45, espOutline = true,
+    espFill = 0.45, espOutline = true,
     espMap = {}, espFolder = nil,
 
     skyMode = "off", skyStars = 0, skyFog = 600, skyFogStart = 0, skyClock = 1, skyTint = Color3.fromRGB(0, 0, 0),
@@ -119,12 +123,11 @@ local S = {
     orig = {}, killedFx = {}, killedParts = {}, killedShadow = {}, killedTex = {},
     matSaved = setmetatable({}, { __mode = "k" }),
 
-    -- парри (зона + ПКМ)
     parryOn = false, parryHeld = false, parryHold = false, parryInZone = false, parryKey = Enum.KeyCode.E,
-    parryRange = 14, parryDelay = 0.02, parryCool = 0.12, parryCd = 0,
-    parryLmb = false, parryRing = true, parryCapturing = false,
+    parryRange = 14, parryDelay = 0.01, parryCool = 0.09, parryCd = 0,
+    parryRing = true, parryCapturing = false,
     ringAt = 0, ringY = nil,
-    killerRef = nil, killerDist = math.huge,
+    killerRef = nil, killerDist = INF,
 
     healBusy = false, autoHeal = false,
 
@@ -136,6 +139,7 @@ local S = {
     fovOffset = 0, fovBase = nil, fovWritten = nil,
 
     scanCache = {}, scanAt = 0, tmpList = {}, tmpSeen = {},
+    plist = {}, plistN = 0,
     enfAcc = 0, enfList = nil, enfAt = 0, bound = false, cfg = nil,
     killerCache = nil, killerAt = 0,
     remCache = {}, remAt = 0, guiCache = {}, guiAt = 0,
@@ -146,7 +150,7 @@ S.charMode = setmetatable({}, { __mode = "k" })
 S.cmTries = setmetatable({}, { __mode = "k" })
 S.savedCharMesh = setmetatable({}, { __mode = "k" })
 
---===================== общие хелперы =====================
+--===================== хелперы =====================
 local function tween(o, props, t, style, dir)
     if not o then return end
     TweenS:Create(o, TweenInfo.new(t or 0.16, style or Enum.EasingStyle.Quart, dir or Enum.EasingDirection.Out), props):Play()
@@ -179,6 +183,20 @@ local TABS = {
     { id = "parry", label = "Парри" }, { id = "mines", label = "Сапёр" }, { id = "misc", label = "Проч" },
 }
 
+-- список игроков без аллокаций в горячих циклах
+local function rebuildPlayers()
+    local n = 0
+    for _, p in ipairs(Players:GetPlayers()) do
+        n = n + 1
+        S.plist[n] = p
+    end
+    for i = n + 1, S.plistN do S.plist[i] = nil end
+    S.plistN = n
+end
+rebuildPlayers()
+track(Players.PlayerAdded:Connect(rebuildPlayers))
+track(Players.PlayerRemoving:Connect(rebuildPlayers))
+
 --===================== сохранение =====================
 local CFG_DIR, CFG_FILE = "SleepVD", "SleepVD/config.json"
 local function canFs() return type(writefile) == "function" and type(readfile) == "function" end
@@ -187,9 +205,9 @@ local function saveNow()
     local c = {
         headless = CONFIG.headless, korblox = CONFIG.korbloxRight, force = CONFIG.force, turnFix = CONFIG.turnFix,
         dashOn = S.dashOn, dashKey = S.dashKey.Name, dashDist = S.dashDist, dashCool = S.dashCool,
+        shOn = S.shOn, shSpeed = S.shSpeed,
         espOn = S.espOn, espPlayers = S.espPlayers, espKiller = S.espKiller, espTag = S.espTag,
         espFill = S.espFill, espOutline = S.espOutline,
-        espColR = S.espColorPlayer.R * 255, espColG = S.espColorPlayer.G * 255, espColB = S.espColorPlayer.B * 255,
         sky = S.skyMode, skyFog = S.skyFog, skyFogStart = S.skyFogStart, skyBrightness = S.skyBrightness,
         skyClock = S.skyClock, skyAmbR = S.skyAmbient.R * 255, skyTintR = S.skyTint.R * 255,
         skyTintG = S.skyTint.G * 255, skyTintB = S.skyTint.B * 255,
@@ -197,7 +215,7 @@ local function saveNow()
         partsOff = S.partsOff, texOff = S.texOff, cap = S.cap, fov = S.fovOffset,
         hudOn = S.hudOn, hudX = S.hudPos and S.hudPos.X or nil, hudY = S.hudPos and S.hudPos.Y or nil,
         protect = S.protectParts, godHealth = S.godHealth, fb = S.fbOn,
-        parryOn = S.parryOn, parryLmb = S.parryLmb, parryHold = S.parryHold,
+        parryOn = S.parryOn, parryHold = S.parryHold,
         parryKey = S.parryKey.Name, parryRing = S.parryRing,
         parryRange = S.parryRange, parryDelay = S.parryDelay, parryCool = S.parryCool,
         autoHeal = S.autoHeal,
@@ -226,10 +244,13 @@ local function addModel(list, seen, m)
 end
 local function scanName(list, seen, name)
     if not name or name == "" then return end
-    for _, m in ipairs(WS:GetChildren()) do
+    local ch = WS:GetChildren()
+    for i = 1, #ch do
+        local m = ch[i]
         if m.Name == name then addModel(list, seen, m)
         elseif m:IsA("Folder") or m:IsA("Model") then
-            for _, c in ipairs(m:GetChildren()) do if c.Name == name then addModel(list, seen, c) end end
+            local kids = m:GetChildren()
+            for j = 1, #kids do if kids[j].Name == name then addModel(list, seen, kids[j]) end end
         end
     end
 end
@@ -246,14 +267,16 @@ local function targets()
     addModel(S.tmpList, S.tmpSeen, LP.Character)
     local cam = WS.CurrentCamera
     if cam and cam.CameraSubject then addModel(S.tmpList, S.tmpSeen, cam.CameraSubject.Parent) end
-    for i = 1, #S.scanCache do addModel(S.tmpList, S.tmpSeen, S.scanCache[i]) end
+    local sc = S.scanCache
+    for i = 1, #sc do addModel(S.tmpList, S.tmpSeen, sc[i]) end
     return S.tmpList
 end
 local function myChar()
     local c = LP.Character
     if c and c:FindFirstChild("Head") then return c end
     if os.clock() - S.scanAt > 0.6 then refreshScan() end
-    for _, m in ipairs(S.scanCache) do if m.Parent and m:FindFirstChild("Head") then return m end end
+    local sc = S.scanCache
+    for i = 1, #sc do if sc[i].Parent and sc[i]:FindFirstChild("Head") then return sc[i] end end
     return nil
 end
 
@@ -292,7 +315,7 @@ local function headParts(char)
 end
 local function headAccessories(char, parts)
     local set = {}
-    for _, p in ipairs(parts) do set[p] = true end
+    for i = 1, #parts do set[parts[i]] = true end
     local out = {}
     for _, d in ipairs(char:GetChildren()) do
         if d:IsA("Accessory") or d:IsA("Hat") then
@@ -306,7 +329,8 @@ local function applyHeadless(char, on)
     if not char then return end
     local parts = headParts(char)
     if #parts == 0 then return end
-    for _, p in ipairs(parts) do
+    for i = 1, #parts do
+        local p = parts[i]
         hookPart(p)
         if not (on and p:GetAttribute(S.origT) ~= nil and p.Transparency == 1) then setHidden(p, on) end
         for _, d in ipairs(p:GetDescendants()) do
@@ -492,7 +516,7 @@ local function setTurnFix(on)
 end
 
 local function moveStep(dt)
-    local hum, root = speedHum()
+    local hum = speedHum()
     if not hum then return end
     if not hum.AutoRotate then pcall(function() hum.AutoRotate = true end) end
     if not CONFIG.turnFix then return end
@@ -532,8 +556,34 @@ local function moveStep(dt)
         S.lastWrite = bs
     end
 end
-if not pcall(function() RunS:BindToRenderStep("SleepMove", Enum.RenderPriority.Last.Value - 3, moveStep) end) then
-    track(RunS.RenderStepped:Connect(moveStep))
+
+-- переиспользуемые параметры рейкаста
+local shFilter, dashFilter, ringFilter = {}, {}, {}
+local shParams, dashParams, ringParams = RaycastParams.new(), RaycastParams.new(), RaycastParams.new()
+for _, p in ipairs({ shParams, dashParams, ringParams }) do
+    p.FilterType = Enum.RaycastFilterType.Exclude
+end
+shParams.FilterDescendantsInstances = shFilter
+dashParams.FilterDescendantsInstances = dashFilter
+ringParams.FilterDescendantsInstances = ringFilter
+
+--===================== спидхак =====================
+local function shStep(dt)
+    if not S.shOn or S.dashActive then return end
+    local hum, root = speedHum()
+    if not hum or not root then return end
+    local dir = hum.MoveDirection
+    if dir.Magnitude < 0.1 then return end
+    local extra = S.shSpeed - hum.WalkSpeed
+    if extra <= 0.5 then return end
+    dir = dir.Unit
+    local step = extra * dt
+    shFilter[1] = LP.Character
+    local hit = WS:Raycast(root.Position, dir * (step + 0.5), shParams)
+    if hit then step = math.max((hit.Position - root.Position).Magnitude - 0.35, 0) end
+    if step > 0 then
+        root.CFrame = root.CFrame + dir * step
+    end
 end
 
 --===================== дэш =====================
@@ -551,9 +601,9 @@ local function dashStep(dt)
     if not hum or not root then S.dashActive = false return end
     if S.dashT >= S.dashDur or S.dashLeft <= 0 then
         S.dashActive = false
-        local v = root.AssemblyLinearVelocity
         local keep = math.max(S.baseSpeed or hum.WalkSpeed, 8)
-        local d = S.dashDir or Vector3.zero
+        local d = S.dashDir or VZERO
+        local v = root.AssemblyLinearVelocity
         pcall(function() root.AssemblyLinearVelocity = Vector3.new(d.X * keep, v.Y, d.Z * keep) end)
         return
     end
@@ -561,13 +611,8 @@ local function dashStep(dt)
     local step = math.min(S.dashLeft, S.dashSpeed * dt)
     S.dashLeft = S.dashLeft - step
     pcall(function()
-        root.CFrame = CFrame.new(root.Position + S.dashDir * step) * (root.CFrame - root.CFrame.Position)
-        local v = root.AssemblyLinearVelocity
-        root.AssemblyLinearVelocity = Vector3.new(0, v.Y, 0)
+        root.CFrame = root.CFrame + S.dashDir * step
     end)
-end
-if not pcall(function() RunS:BindToRenderStep("SleepDash", Enum.RenderPriority.Last.Value - 2, dashStep) end) then
-    track(RunS.RenderStepped:Connect(dashStep))
 end
 local function doDash()
     if not S.dashOn or S.dashActive or S.dashCapturing or os.clock() < S.dashCd then return end
@@ -576,10 +621,8 @@ local function doDash()
     local dir = dashDir()
     if not dir then return end
     local dist = S.dashDist
-    local params = RaycastParams.new()
-    params.FilterType = Enum.RaycastFilterType.Exclude
-    params.FilterDescendantsInstances = { LP.Character }
-    local hit = WS:Raycast(root.Position, dir * (dist + 1.2), params)
+    dashFilter[1] = LP.Character
+    local hit = WS:Raycast(root.Position, dir * (dist + 1.2), dashParams)
     if hit then dist = math.clamp((hit.Position - root.Position).Magnitude - 0.7, 2, dist) end
     if dist < 1 then return end
     S.dashActive, S.dashT, S.dashLeft, S.dashDir = true, 0, dist, dir
@@ -601,6 +644,17 @@ local function bindDash()
         end, false, Enum.ContextActionPriority.High.Value, S.dashKey)
     end)
 end
+
+if not pcall(function() RunS:BindToRenderStep("SleepMove", Enum.RenderPriority.Last.Value - 5, moveStep) end) then
+    track(RunS.RenderStepped:Connect(moveStep))
+end
+if not pcall(function() RunS:BindToRenderStep("SleepSh", Enum.RenderPriority.Last.Value - 4, shStep) end) then
+    track(RunS.RenderStepped:Connect(shStep))
+end
+if not pcall(function() RunS:BindToRenderStep("SleepDash", Enum.RenderPriority.Last.Value - 3, dashStep) end) then
+    track(RunS.RenderStepped:Connect(dashStep))
+end
+
 local function captureKey(cb, flagName)
     if S[flagName] then return end
     S[flagName] = true
@@ -615,6 +669,22 @@ local function captureKey(cb, flagName)
     end)
     task.delay(6, function() if S[flagName] then stop() end end)
 end
+
+--===================== звук LeftAlt =====================
+local ALT_SOUND = "rbxassetid://943422981"
+local function playAltSound()
+    local s = Instance.new("Sound")
+    s.SoundId = ALT_SOUND
+    s.Volume = 1
+    s.Parent = SndS
+    s.Ended:Connect(function() pcall(function() s:Destroy() end) end)
+    task.delay(6, function() if s.Parent then pcall(function() s:Destroy() end) end end)
+    pcall(function() s:Play() end)
+end
+track(UIS.InputBegan:Connect(function(i, gp)
+    if gp then return end
+    if i.KeyCode == Enum.KeyCode.LeftAlt then playAltSound() end
+end))
 
 --===================== защита =====================
 local function isHazName(n)
@@ -962,7 +1032,7 @@ local function enforce()
     if needSky then pcall(pushSky) end
 end
 if not pcall(function()
-    RunS:BindToRenderStep("SleepEnforce", Enum.RenderPriority.Last.Value - 1, function(dt)
+    RunS:BindToRenderStep("SleepEnforce", Enum.RenderPriority.Last.Value - 2, function(dt)
         S.enfAcc = S.enfAcc + dt
         if S.enfAcc >= (CONFIG.force and 0.1 or 0.3) then S.enfAcc = 0 enforce() end
     end)
@@ -978,14 +1048,19 @@ local function roleScore(plr)
     local c = plr.Character
     if not c then return 0 end
     local sc = 0
-    for _, a in ipairs(ROLE_ATTRS) do
+    for i = 1, #ROLE_ATTRS do
+        local a = ROLE_ATTRS[i]
         local v = plr:GetAttribute(a) or c:GetAttribute(a)
         if type(v) == "string" then
             local l = v:lower()
             if l:find("kill") or l:find("убий") or l:find("hunter") or l:find("monster") then return 100 end
         elseif v == true then sc = sc + 20 end
     end
-    if plr.Team and (plr.Team.Name:lower():find("kill") or plr.Team.Name:lower():find("убий")) then return 100 end
+    local team = plr.Team
+    if team then
+        local tn = team.Name:lower()
+        if tn:find("kill") or tn:find("убий") then return 100 end
+    end
     for _, t in ipairs(c:GetChildren()) do if t:IsA("Tool") then sc = sc + 8 end end
     local bp = plr:FindFirstChildOfClass("Backpack")
     if bp and bp:FindFirstChildOfClass("Tool") then sc = sc + 4 end
@@ -993,20 +1068,20 @@ local function roleScore(plr)
     return sc
 end
 local function killerPlr()
-    if S.killerCache and S.killerCache.Parent and S.killerCache.Character and os.clock() - S.killerAt < 2 then
-        return S.killerCache
-    end
+    local kc = S.killerCache
+    if kc and kc.Parent and kc.Character and os.clock() - S.killerAt < 2 then return kc end
     S.killerAt = os.clock()
-    local best, bs = nil, 0
-    for _, p in ipairs(Players:GetPlayers()) do
-        local sc = roleScore(p)
-        if sc > bs then best, bs = p, sc end
+    local best, bs = nil, 6
+    local list = S.plist
+    for i = 1, S.plistN do
+        local sc = roleScore(list[i])
+        if sc > bs then best, bs = list[i], sc end
     end
     S.killerCache = best
     return best
 end
 
---===================== ESP: игроки и убийца =====================
+--===================== ESP =====================
 local function espFolder()
     if S.espFolder and S.espFolder.Parent then return S.espFolder end
     local f = Instance.new("Folder")
@@ -1019,19 +1094,21 @@ local function pespPaint(p)
     local e = S.espMap[p]
     if not e then return end
     local killer = (p == S.killerRef)
-    local col = killer and BAD or S.espColorPlayer
-    if e.hl then
-        e.hl.FillColor = col
-        e.hl.OutlineColor = col
-        e.hl.FillTransparency = S.espFill
-        e.hl.OutlineTransparency = S.espOutline and 0.05 or 1
+    local col = killer and ESP_KILLER or ESP_PLAYER
+    local hl = e.hl
+    if hl then
+        hl.FillColor = col
+        hl.OutlineColor = col
+        hl.FillTransparency = S.espFill
+        hl.OutlineTransparency = S.espOutline and 0.05 or 1
     end
-    if e.label then e.label.TextColor3 = killer and BAD or WHITE end
+    local lb = e.label
+    if lb then lb.TextColor3 = col end
 end
 local function pespMakeTag(head, name)
     local bb = Instance.new("BillboardGui")
     bb.Name = "SleepTag"
-    bb.Size = UDim2.fromOffset(230, 28)
+    bb.Size = UDim2.fromOffset(230, 26)
     bb.StudsOffsetWorldSpace = Vector3.new(0, 2.4, 0)
     bb.AlwaysOnTop = true
     bb.MaxDistance = 400
@@ -1044,8 +1121,8 @@ local function pespMakeTag(head, name)
     l.BackgroundTransparency = 1
     l.Font = Enum.Font.GothamBold
     l.TextSize = 13
-    l.TextColor3 = WHITE
-    l.TextStrokeTransparency = 0.3
+    l.TextColor3 = ESP_PLAYER
+    l.TextStrokeTransparency = 0.35
     l.TextStrokeColor3 = BG
     l.Text = name
     l.Parent = bb
@@ -1088,15 +1165,17 @@ end
 local function setEsp(on)
     S.espOn = on
     if not on then pespClearAll() else
-        for _, p in ipairs(Players:GetPlayers()) do pcall(pespAdd, p) end
+        local list = S.plist
+        for i = 1, S.plistN do pcall(pespAdd, list[i]) end
     end
 end
 local function setEspTag(on)
     S.espTag = on
     for p, e in pairs(S.espMap) do
         if on then
-            if not e.tag and p.Character and p.Character:FindFirstChild("Head") then
-                local bb, l = pespMakeTag(p.Character:FindFirstChild("Head"), p.Name)
+            local h = p.Character and p.Character:FindFirstChild("Head")
+            if not e.tag and h then
+                local bb, l = pespMakeTag(h, p.Name)
                 e.tag, e.label = bb, l
                 pespPaint(p)
             end
@@ -1109,20 +1188,20 @@ end
 
 local function espWatchPlayer(p)
     if p == LP then return end
-    p.CharacterAdded:Connect(function()
+    track(p.CharacterAdded:Connect(function()
         task.delay(0.5, function()
             if S.espOn and (S.espPlayers or (S.espKiller and p == S.killerRef)) then pcall(pespAdd, p) end
         end)
-    end)
+    end))
 end
-for _, p in ipairs(Players:GetPlayers()) do pcall(espWatchPlayer, p) end
+for i = 1, S.plistN do pcall(espWatchPlayer, S.plist[i]) end
 track(Players.PlayerAdded:Connect(function(p) pcall(espWatchPlayer, p) end))
 track(Players.PlayerRemoving:Connect(function(p) pespClearEntry(p) end))
 
 -- обновление хайлайтов, ников, дистанции
 task.spawn(function()
     while true do
-        task.wait(0.22)
+        task.wait(0.25)
         local on = S.espOn and (S.espPlayers or S.espKiller)
         if not on then
             if next(S.espMap) then pespClearAll() end
@@ -1133,17 +1212,20 @@ task.spawn(function()
             for p, e in pairs(S.espMap) do
                 if not p.Parent or p == LP or not p.Character or e.char ~= p.Character then pespClearEntry(p) end
             end
-            for _, p in ipairs(Players:GetPlayers()) do
+            local list = S.plist
+            for i = 1, S.plistN do
+                local p = list[i]
                 local want = p ~= LP and (S.espPlayers or (S.espKiller and p == S.killerRef))
                 if want then
                     if not S.espMap[p] then pcall(pespAdd, p) end
                     local e = S.espMap[p]
                     if e then
                         pespPaint(p)
-                        if e.label then
+                        local lb = e.label
+                        if lb then
                             local r = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
                             local d = (r and originPos) and math.floor((r.Position - originPos).Magnitude + 0.5) or 0
-                            e.label.Text = (p == S.killerRef and "УБИЙЦА  " or "") .. p.Name .. "  [" .. d .. "м]"
+                            lb.Text = (p == S.killerRef and "УБИЙЦА  " or "") .. p.Name .. "  [" .. d .. "м]"
                         end
                     end
                 elseif S.espMap[p] then
@@ -1162,7 +1244,7 @@ local HEAL_REM = { "heal", "med", "bandage", "consume", "аптеч", "бинт"
 
 local function refreshRemotes()
     S.remAt = os.clock()
-    local parry, atk, heal = {}, {}, {}
+    local parry, heal = {}, {}
     for _, d in ipairs(RS:GetDescendants()) do
         if d:IsA("RemoteEvent") or d:IsA("UnreliableRemoteEvent") or d:IsA("RemoteFunction") then
             local nl = d.Name:lower()
@@ -1170,7 +1252,7 @@ local function refreshRemotes()
             if hasKey(nl, HEAL_REM) then heal[#heal + 1] = d end
         end
     end
-    S.remCache = { parry = parry, atk = atk, heal = heal }
+    S.remCache = { parry = parry, heal = heal }
 end
 local function remotes(name)
     if os.clock() - S.remAt > 20 or not S.remCache[name] then pcall(refreshRemotes) end
@@ -1262,11 +1344,13 @@ end
 -- убийца, а если роль не определена — ближайший игрок с оружием
 local function killerNow()
     local k = killerPlr()
-    if k then return k end
+    if k and k.Character then return k end
     local _, mine = speedHum()
     if not mine then return nil end
-    local best, bd = nil, math.huge
-    for _, p in ipairs(Players:GetPlayers()) do
+    local best, bd = nil, INF
+    local list = S.plist
+    for i = 1, S.plistN do
+        local p = list[i]
         if p ~= LP and armedPlr(p) then
             local r = rootOf(p)
             if r then
@@ -1278,7 +1362,7 @@ local function killerNow()
     return best
 end
 
---===================== ПАРРИ: зона + ПКМ =====================
+--===================== ПАРРИ =====================
 local function ensureWeapon()
     local c = LP.Character
     if not c then return end
@@ -1294,7 +1378,7 @@ function doParry(force)
     if not force then
         if not S.parryOn then return end
         if S.parryHold and not S.parryHeld then return end
-        if (S.killerDist or math.huge) > S.parryRange then return end
+        if (S.killerDist or INF) > S.parryRange then return end
     end
     if os.clock() < S.parryCd then return end
     local c = LP.Character
@@ -1304,9 +1388,10 @@ function doParry(force)
 
     ensureWeapon()
     rightClick()
-    task.delay(0.05, function() rightClick() end)
+    task.delay(0.04, function() rightClick() end)
     task.spawn(function() pcall(fireList, remotes("parry")) end)
-    for _, b in ipairs(guiButtons(PARRY_REM)) do clickBtn(b) end
+    local btns = guiButtons(PARRY_REM)
+    for i = 1, #btns do clickBtn(btns[i]) end
 end
 
 local function fireParry(force)
@@ -1317,7 +1402,7 @@ end
 local function swingSignal()
     if not S.parryOn then return end
     if S.parryHold and not S.parryHeld then return end
-    if (S.killerDist or math.huge) > S.parryRange then return end
+    if (S.killerDist or INF) > S.parryRange then return end
     task.delay(S.parryDelay, function() pcall(doParry) end)
 end
 
@@ -1337,36 +1422,66 @@ end
 local parryAnims = setmetatable({}, { __mode = "k" })
 local watchedTools = setmetatable({}, { __mode = "k" })
 
+local function nearKiller(p)
+    if p == S.killerRef then return true end
+    local r = rootOf(p)
+    local _, mine = speedHum()
+    if not r or not mine then return false end
+    return (r.Position - mine.Position).Magnitude <= S.parryRange
+end
+
+local function watchTool(t)
+    if not t or watchedTools[t] then return end
+    watchedTools[t] = true
+    track(t:GetPropertyChangedSignal("Enabled"):Connect(function()
+        local c = t.Parent
+        local owner = c and Players:GetPlayerFromCharacter(c)
+        if owner and owner ~= LP and nearKiller(owner) then swingSignal() end
+    end))
+    track(t.Activated:Connect(function()
+        local c = t.Parent
+        local owner = c and Players:GetPlayerFromCharacter(c)
+        if owner and owner ~= LP and nearKiller(owner) then swingSignal() end
+    end))
+end
+local function watchCharTools(p)
+    local c = p.Character
+    if not c then return end
+    for _, d in ipairs(c:GetChildren()) do if d:IsA("Tool") then watchTool(d) end end
+end
+
 local function attachAnim(p)
-    local hum = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
+    local c = p.Character
+    local hum = c and c:FindFirstChildOfClass("Humanoid")
     local anim = hum and hum:FindFirstChildOfClass("Animator")
     if not anim or parryAnims[p] == anim then return end
     parryAnims[p] = anim
     track(anim.AnimationPlayed:Connect(function(tr)
         if not S.parryOn then return end
-        if p ~= S.killerRef then return end
+        if not nearKiller(p) then return end
         local len = tr.Length
         if len and len > 3 then return end
-        local nm = tr.Name or ""
         local id = tr.Animation and tr.Animation.AnimationId or ""
-        if not isAttackAnim(nm, id) then return end
+        if not isAttackAnim(tr.Name, id) then return end
         swingSignal()
     end))
+    watchCharTools(p)
 end
 local function hookAnims(p)
-    p.CharacterAdded:Connect(function()
-        task.wait(0.8)
+    track(p.CharacterAdded:Connect(function()
+        parryAnims[p] = nil
+        task.wait(0.7)
         pcall(attachAnim, p)
-    end)
+    end))
     task.spawn(function()
-        task.wait(0.8)
+        task.wait(0.7)
         pcall(attachAnim, p)
     end)
 end
-for _, p in ipairs(Players:GetPlayers()) do if p ~= LP then pcall(hookAnims, p) end end
+for i = 1, S.plistN do if S.plist[i] ~= LP then pcall(hookAnims, S.plist[i]) end end
 track(Players.PlayerAdded:Connect(function(p) pcall(hookAnims, p) end))
 
--- сам замах: инструмент убийцы, включение/выключение, звуки и эффекты рядом
+-- инструменты и эффекты рядом (страховка, если роль не определяется)
 track(WS.DescendantAdded:Connect(function(d)
     if not S.parryOn then return end
     if S.parryHold and not S.parryHeld then return end
@@ -1375,14 +1490,9 @@ track(WS.DescendantAdded:Connect(function(d)
         local c = d.Parent
         if c and c ~= LP.Character and c:FindFirstChildOfClass("Humanoid") then
             local owner = Players:GetPlayerFromCharacter(c)
-            if not owner or owner == S.killerRef then
+            if owner and nearKiller(owner) then
                 swingSignal()
-                if not watchedTools[d] then
-                    watchedTools[d] = true
-                    track(d:GetPropertyChangedSignal("Enabled"):Connect(function()
-                        if not d.Enabled then swingSignal() end
-                    end))
-                end
+                watchTool(d)
             end
         end
         return
@@ -1394,7 +1504,7 @@ track(WS.DescendantAdded:Connect(function(d)
         local hum = c:FindFirstChildOfClass("Humanoid")
         if not hum then return end
         local owner = Players:GetPlayerFromCharacter(c)
-        if owner and owner ~= S.killerRef then return end
+        if owner and not nearKiller(owner) then return end
         local r = c:FindFirstChild("HumanoidRootPart") or hum.RootPart
         local _, mine = speedHum()
         if not r or not mine then return end
@@ -1403,19 +1513,11 @@ track(WS.DescendantAdded:Connect(function(d)
     end
 end))
 
--- ПКМ самому в зоне (опционально)
-track(UIS.InputBegan:Connect(function(i, gp)
-    if gp then return end
-    if i.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
-    if not S.parryOn or not S.parryLmb then return end
-    if UIS:GetFocusedTextBox() then return end
-    if (S.killerDist or math.huge) <= S.parryRange then fireParry() end
-end))
-
 local function bindParry()
     pcall(function() CAS:UnbindAction("SleepParry") end)
     S.parryHeld = false
     if not S.parryOn then return end
+    task.spawn(function() pcall(ensureWeapon) end)
     pcall(function()
         CAS:BindActionAtPriority("SleepParry", function(_, state)
             if S.parryCapturing or UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
@@ -1435,35 +1537,40 @@ end
 -- слежение за убийцей и зоной
 task.spawn(function()
     while true do
-        task.wait(1)
+        task.wait(0.4)
         S.killerRef = killerNow()
-    end
-end)
-task.spawn(function()
-    while true do
-        task.wait(S.parryOn and 0.03 or 0.25)
         if S.parryOn then
             local r = S.killerRef and rootOf(S.killerRef)
             local _, mine = speedHum()
             if r and mine then
                 S.killerDist = (r.Position - mine.Position).Magnitude
             else
-                S.killerDist = math.huge
+                S.killerDist = INF
             end
             S.parryInZone = S.killerDist <= S.parryRange
-            local now = os.clock()
-            if now - (S.ringAt or 0) > 2 then
-                S.ringAt = now
-                for _, p in ipairs(Players:GetPlayers()) do if p ~= LP then pcall(attachAnim, p) end end
-            end
         else
+            S.killerDist = INF
             S.parryInZone = false
+        end
+    end
+end)
+task.spawn(function()
+    while true do
+        task.wait(2)
+        if S.parryOn then
+            for i = 1, S.plistN do
+                local p = S.plist[i]
+                if p ~= LP then
+                    pcall(attachAnim, p)
+                    pcall(watchCharTools, p)
+                end
+            end
         end
     end
 end)
 
 -- круг зоны
-local RING_N = 30
+local RING_N = 28
 local ringSegs, ringFill, ringFolder = {}, nil, nil
 local lastRay = 0
 local function ringEnsure()
@@ -1507,10 +1614,9 @@ local function ringUpdate()
     local now = os.clock()
     if S.ringY == nil or now - lastRay > 0.12 then
         lastRay = now
-        local params = RaycastParams.new()
-        params.FilterType = Enum.RaycastFilterType.Exclude
-        params.FilterDescendantsInstances = { LP.Character, ringFolder }
-        local hit = WS:Raycast(root.Position, Vector3.new(0, -14, 0), params)
+        ringFilter[1] = LP.Character
+        ringFilter[2] = ringFolder
+        local hit = WS:Raycast(root.Position, Vector3.new(0, -14, 0), ringParams)
         S.ringY = hit and (hit.Position.Y + 0.08) or (root.Position.Y - 3)
     end
     local center = Vector3.new(root.Position.X, S.ringY or (root.Position.Y - 3), root.Position.Z)
@@ -1615,6 +1721,8 @@ local function watchChar(char)
         if d:IsA("BasePart") then
             hookPart(d)
             if S.boost then pcall(flatPart, d) end
+        elseif d:IsA("Tool") then
+            watchTool(d)
         end
     end))
     track(char.ChildAdded:Connect(function(d)
@@ -1645,16 +1753,14 @@ if LP.Character then pcall(watchChar, LP.Character) end
 track(LP.CharacterAdded:Connect(function(c) pcall(watchChar, c) end))
 task.spawn(function()
     while true do
-        task.wait(0.7)
+        task.wait(0.8)
         local c = myChar()
         if c and not S.watched[c] then pcall(watchChar, c) end
-        if LP.Character and not S.watched[LP.Character] then pcall(watchChar, LP.Character) end
     end
 end)
 
 --===================== GUI утилиты =====================
-local W_SHELL, H_SHELL = 500, 340
-local H_SHELL_BIG = 620
+local W_SHELL, H_SHELL = 512, 348
 local function create(cls, props, parent)
     local o = Instance.new(cls)
     for k, v in pairs(props) do o[k] = v end
@@ -1666,7 +1772,7 @@ local function corner(o, r)
 end
 local function stroke(o, a, b, thick)
     local s = Instance.new("UIStroke", o)
-    s.Thickness, s.Transparency = thick or 1, 0.3
+    s.Thickness, s.Transparency = thick or 1, 0.28
     local g = Instance.new("UIGradient")
     g.Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, a), ColorSequenceKeypoint.new(0.5, b), ColorSequenceKeypoint.new(1, a) })
     g.Parent = s
@@ -1674,7 +1780,7 @@ local function stroke(o, a, b, thick)
 end
 local function ripple(parent)
     local r = create("Frame", { Size = UDim2.fromOffset(5, 5), Position = UDim2.new(0.5, -2, 0.5, -2),
-        BackgroundColor3 = ACCENT, BackgroundTransparency = 0.5, BorderSizePixel = 0, ZIndex = 20 }, parent)
+        BackgroundColor3 = ACCENT2, BackgroundTransparency = 0.55, BorderSizePixel = 0, ZIndex = 20 }, parent)
     corner(r, 999)
     tween(r, { Size = UDim2.fromOffset(170, 170), Position = UDim2.new(0.5, -85, 0.5, -85), BackgroundTransparency = 1 }, 0.42)
     task.delay(0.46, function() pcall(function() r:Destroy() end) end)
@@ -1682,10 +1788,10 @@ end
 local function section(text)
     local f = create("Frame", { Size = UDim2.new(1, -2, 0, 14), BackgroundTransparency = 1, ZIndex = 7 }, S.panel)
     local l = create("TextLabel", { Size = UDim2.new(0, 0, 1, 0), AutomaticSize = Enum.AutomaticSize.X,
-        BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 9, TextColor3 = SUB,
+        BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 9, TextColor3 = ACCENT2,
         TextXAlignment = Enum.TextXAlignment.Left, Text = text }, f)
     local line = create("Frame", { Size = UDim2.new(1, 0, 0, 1), Position = UDim2.new(0, 0, 0.5, 0),
-        BackgroundColor3 = STROKE, BorderSizePixel = 0 }, f)
+        BackgroundColor3 = STROKE, BackgroundTransparency = 0.25, BorderSizePixel = 0 }, f)
     task.defer(function()
         local w = l.AbsoluteSize.X
         if w > 0 then line.Size = UDim2.new(1, -(w + 8), 0, 1) line.Position = UDim2.new(0, w + 5, 0.5, 0) end
@@ -1696,9 +1802,10 @@ local function row(text, default, cb, h)
         BackgroundTransparency = 0.14, BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 7 }, S.panel)
     corner(r, 9)
     local sc = Instance.new("UIScale", r)
-    local sheen = create("Frame", { Size = UDim2.fromScale(0.32, 1), Position = UDim2.fromScale(-0.45, 0),
-        BackgroundColor3 = WHITE, BackgroundTransparency = 0.93, BorderSizePixel = 0 }, r)
-    create("TextLabel", { Size = UDim2.new(1, -64, 1, 0), Position = UDim2.fromOffset(11, 0), BackgroundTransparency = 1,
+    local bar = create("Frame", { Size = UDim2.new(0, 2, 1, -14), Position = UDim2.fromOffset(0, 7),
+        BackgroundColor3 = ACCENT, BackgroundTransparency = 1, BorderSizePixel = 0 }, r)
+    corner(bar, 999)
+    create("TextLabel", { Size = UDim2.new(1, -64, 1, 0), Position = UDim2.fromOffset(12, 0), BackgroundTransparency = 1,
         Font = Enum.Font.Gotham, TextSize = 12, TextColor3 = TEXT, TextXAlignment = Enum.TextXAlignment.Left, Text = text }, r)
     local t = create("Frame", { Size = UDim2.fromOffset(42, 22), Position = UDim2.new(1, -52, 0.5, -11),
         BackgroundColor3 = default and ACCENT or OFF, BorderSizePixel = 0 }, r)
@@ -1719,13 +1826,13 @@ local function row(text, default, cb, h)
     btn.MouseButton1Down:Connect(function() ripple(r) tween(sc, { Scale = 0.98 }, 0.08) end)
     btn.MouseButton1Up:Connect(function() tween(sc, { Scale = 1.015 }, 0.15) end)
     btn.MouseEnter:Connect(function()
-        tween(r, { BackgroundColor3 = ROW:Lerp(WHITE, 0.09), BackgroundTransparency = 0 }, 0.12)
+        tween(r, { BackgroundColor3 = ROW_HL, BackgroundTransparency = 0 }, 0.12)
+        tween(bar, { BackgroundTransparency = 0 }, 0.12)
         tween(sc, { Scale = 1.012 }, 0.15)
-        sheen.Position = UDim2.fromScale(-0.45, 0)
-        tween(sheen, { Position = UDim2.fromScale(1.15, 0) }, 0.55, Enum.EasingStyle.Sine)
     end)
     btn.MouseLeave:Connect(function()
         tween(r, { BackgroundColor3 = ROW, BackgroundTransparency = 0.14 }, 0.14)
+        tween(bar, { BackgroundTransparency = 1 }, 0.14)
         tween(sc, { Scale = 1 }, 0.14)
     end)
     return function(v) state = v paint(v) task.spawn(function() pcall(cb, v) end) end
@@ -1746,7 +1853,7 @@ local function button(text, cb, hl)
     end)
     btn.MouseButton1Down:Connect(function() ripple(r) tween(sc, { Scale = 0.98 }, 0.08) end)
     btn.MouseButton1Up:Connect(function() tween(sc, { Scale = 1.015 }, 0.15) end)
-    btn.MouseEnter:Connect(function() tween(r, { BackgroundColor3 = ROW:Lerp(WHITE, 0.09), BackgroundTransparency = 0 }, 0.12) end)
+    btn.MouseEnter:Connect(function() tween(r, { BackgroundColor3 = ROW_HL, BackgroundTransparency = 0 }, 0.12) end)
     btn.MouseLeave:Connect(function() tween(r, { BackgroundColor3 = ROW, BackgroundTransparency = 0.14 }, 0.14) end)
     return l
 end
@@ -1778,7 +1885,7 @@ local function slider(text, min, max, default, cb, step, fmt)
     local r = create("Frame", { Size = UDim2.new(1, -2, 0, 38), BackgroundColor3 = ROW,
         BackgroundTransparency = 0.14, BorderSizePixel = 0, ZIndex = 7 }, S.panel)
     corner(r, 9)
-    create("TextLabel", { Size = UDim2.new(1, -58, 0, 14), Position = UDim2.fromOffset(11, 5), BackgroundTransparency = 1,
+    create("TextLabel", { Size = UDim2.new(1, -58, 0, 14), Position = UDim2.fromOffset(12, 5), BackgroundTransparency = 1,
         Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = TEXT, TextXAlignment = Enum.TextXAlignment.Left, Text = text }, r)
     local v = create("TextLabel", { Size = UDim2.fromOffset(46, 14), Position = UDim2.new(1, -53, 0, 5),
         BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 10, TextColor3 = ACCENT2,
@@ -1822,7 +1929,7 @@ local function slider(text, min, max, default, cb, step, fmt)
 end
 
 --===================== сапёр =====================
-local MS_COLS, MS_ROWS, MS_MINES = 16, 12, 34
+local MS_COLS, MS_ROWS, MS_MINES = 20, 14, 44
 local MS_NUM = {
     Color3.fromRGB(120, 190, 255), Color3.fromRGB(120, 240, 160), Color3.fromRGB(255, 214, 96),
     Color3.fromRGB(205, 160, 255), Color3.fromRGB(255, 150, 110), Color3.fromRGB(110, 225, 225),
@@ -1920,12 +2027,12 @@ local function msLose()
             local c = S.msCells[y][x]
             if c.mine and not c.flagged then
                 c.revealed = true
-                c.btn.BackgroundColor3 = Color3.fromRGB(58, 26, 32)
+                c.btn.BackgroundColor3 = Color3.fromRGB(64, 24, 32)
                 c.btn.BackgroundTransparency = 0
                 c.btn.Text = "*"
                 c.btn.TextColor3 = BAD
             elseif c.flagged and not c.mine then
-                c.btn.BackgroundColor3 = Color3.fromRGB(42, 34, 24)
+                c.btn.BackgroundColor3 = Color3.fromRGB(46, 36, 24)
                 c.btn.BackgroundTransparency = 0
             end
         end
@@ -1988,8 +2095,15 @@ end
 local function setTab(id)
     S.activeTab = id
     if S.shell then
-        local big = (id == "mines")
-        tween(S.shell, { Size = UDim2.fromOffset(W_SHELL, big and H_SHELL_BIG or H_SHELL) }, 0.24)
+        if id == "mines" then
+            local cam = WS.CurrentCamera
+            local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+            local w = math.clamp(math.floor(vp.X * 0.9), 620, 1700)
+            local h = math.clamp(math.floor(vp.Y * 0.9), 460, 1050)
+            tween(S.shell, { Size = UDim2.fromOffset(w, h) }, 0.26)
+        else
+            tween(S.shell, { Size = UDim2.fromOffset(W_SHELL, H_SHELL) }, 0.26)
+        end
     end
     for k, p in pairs(S.pages) do
         if k == id then
@@ -2002,7 +2116,7 @@ local function setTab(id)
         if k == id then
             tween(b, { BackgroundColor3 = ACCENT, TextColor3 = BG, BackgroundTransparency = 0 }, 0.13)
         else
-            tween(b, { BackgroundColor3 = ROW, TextColor3 = Color3.fromRGB(200, 214, 232), BackgroundTransparency = 0.08 }, 0.13)
+            tween(b, { BackgroundColor3 = ROW, TextColor3 = SUB, BackgroundTransparency = 0.08 }, 0.13)
         end
     end
     for _, t in ipairs(TABS) do if t.id == id and S.categoryLabel then S.categoryLabel.Text = string.upper(t.label) end end
@@ -2033,7 +2147,7 @@ local function buildHud()
     corner(S.hudFrame, 8)
     stroke(S.hudFrame, ACCENT, ACCENT2, 1)
     create("TextLabel", { Size = UDim2.new(1, -10, 0, 10), Position = UDim2.fromOffset(6, 3), BackgroundTransparency = 1,
-        Font = Enum.Font.GothamBold, TextSize = 7, TextColor3 = SUB, TextXAlignment = Enum.TextXAlignment.Left, Text = "SLEEP STATS" }, S.hudFrame)
+        Font = Enum.Font.GothamBold, TextSize = 7, TextColor3 = ACCENT2, TextXAlignment = Enum.TextXAlignment.Left, Text = "SLEEP STATS" }, S.hudFrame)
     local function line(y, label)
         create("TextLabel", { Size = UDim2.fromOffset(38, 13), Position = UDim2.fromOffset(7, y), BackgroundTransparency = 1,
             Font = Enum.Font.GothamBold, TextSize = 8, TextColor3 = SUB, TextXAlignment = Enum.TextXAlignment.Left, Text = label }, S.hudFrame)
@@ -2094,59 +2208,75 @@ local function build()
 
     local shell = create("Frame", { Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
         Size = UDim2.fromOffset(W_SHELL, H_SHELL),
-        BackgroundColor3 = BG, BackgroundTransparency = 0.04, BorderSizePixel = 0, ClipsDescendants = true, Visible = false, ZIndex = 1 }, S.gui)
-    corner(shell, 12)
+        BackgroundColor3 = BG, BackgroundTransparency = 0.03, BorderSizePixel = 0, ClipsDescendants = true, Visible = false, ZIndex = 1 }, S.gui)
+    corner(shell, 14)
     S.shell = shell
     S.shellScale = Instance.new("UIScale", shell)
 
     local bg = Instance.new("UIGradient")
-    bg.Rotation = 120
-    bg.Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, BG2), ColorSequenceKeypoint.new(0.55, BG), ColorSequenceKeypoint.new(1, Color3.fromRGB(14, 24, 40)) })
+    bg.Rotation = 130
+    bg.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(24, 14, 38)),
+        ColorSequenceKeypoint.new(0.5, BG),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(30, 16, 46)),
+    })
     bg.Parent = shell
 
-    local st, stg = stroke(shell, ACCENT, WHITE, 1.1)
+    local topLine = create("Frame", { Size = UDim2.new(1, -28, 0, 2), Position = UDim2.fromOffset(14, 0),
+        BackgroundColor3 = ACCENT, BorderSizePixel = 0, ZIndex = 9 }, shell)
+    local tlg = Instance.new("UIGradient")
+    tlg.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, ACCENT),
+        ColorSequenceKeypoint.new(0.5, WHITE),
+        ColorSequenceKeypoint.new(1, ACCENT),
+    })
+    tlg.Parent = topLine
+
+    local st, stg = stroke(shell, ACCENT, ACCENT2, 1.1)
     task.spawn(function()
         local dir = 1
         while st.Parent do
-            tween(stg, { Offset = Vector2.new(dir * 0.4, 0) }, 2.6, Enum.EasingStyle.Sine)
+            tween(stg, { Offset = Vector2.new(dir * 0.45, 0) }, 2.6, Enum.EasingStyle.Sine)
             task.wait(2.7)
             dir = -dir
         end
     end)
 
     local head = create("Frame", { Size = UDim2.new(1, 0, 0, 44), BackgroundTransparency = 1, ZIndex = 8 }, shell)
-    local dot = create("Frame", { Size = UDim2.fromOffset(8, 8), Position = UDim2.fromOffset(16, 18), BackgroundColor3 = ACCENT, BorderSizePixel = 0, ZIndex = 9 }, head)
-    corner(dot, 999)
-    local glow = Instance.new("UIStroke", dot) glow.Color = ACCENT2 glow.Thickness = 2 glow.Transparency = 0.5
+    local accentBar = create("Frame", { Size = UDim2.fromOffset(3, 20), Position = UDim2.fromOffset(13, 12),
+        BackgroundColor3 = ACCENT, BorderSizePixel = 0, ZIndex = 9 }, head)
+    corner(accentBar, 999)
+    local glow = Instance.new("UIStroke", accentBar)
+    glow.Color = ACCENT2 glow.Thickness = 2 glow.Transparency = 0.45
     task.spawn(function()
-        while dot.Parent do
-            tween(glow, { Transparency = 0.85, Thickness = 5 }, 1.05, Enum.EasingStyle.Sine) task.wait(1.1)
-            tween(glow, { Transparency = 0.35, Thickness = 1.5 }, 1.05, Enum.EasingStyle.Sine) task.wait(1.1)
+        while accentBar.Parent do
+            tween(glow, { Transparency = 0.9, Thickness = 5 }, 1.05, Enum.EasingStyle.Sine) task.wait(1.1)
+            tween(glow, { Transparency = 0.3, Thickness = 1.5 }, 1.05, Enum.EasingStyle.Sine) task.wait(1.1)
         end
     end)
-    create("TextLabel", { Position = UDim2.fromOffset(30, 11), Size = UDim2.fromOffset(300, 24), BackgroundTransparency = 1,
-        Text = "SLEEPSCRIPT", TextColor3 = TEXT, TextSize = 15, Font = Enum.Font.GothamBold, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 9 }, head)
-    create("TextLabel", { Position = UDim2.fromOffset(133, 15), Size = UDim2.fromOffset(60, 16), BackgroundTransparency = 1,
+    create("TextLabel", { Position = UDim2.fromOffset(24, 11), Size = UDim2.fromOffset(300, 24), BackgroundTransparency = 1,
+        Text = "SLEEPSCRIPT", TextColor3 = ACCENT2, TextSize = 15, Font = Enum.Font.GothamBold, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 9 }, head)
+    create("TextLabel", { Position = UDim2.fromOffset(127, 15), Size = UDim2.fromOffset(60, 16), BackgroundTransparency = 1,
         Text = "v" .. VERSION, TextColor3 = SUB, TextSize = 10, Font = Enum.Font.GothamBold, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 9 }, head)
     local close = create("TextButton", { Size = UDim2.fromOffset(26, 26), Position = UDim2.new(1, -36, 0, 9), BackgroundColor3 = ROW,
         BackgroundTransparency = 0.1, Text = "×", TextColor3 = TEXT, TextSize = 16, Font = Enum.Font.GothamBold, AutoButtonColor = false, ZIndex = 9 }, head)
     corner(close, 8)
     close.MouseButton1Click:Connect(function() setOpen(false) end)
-    close.MouseEnter:Connect(function() tween(close, { BackgroundColor3 = Color3.fromRGB(34, 84, 140), BackgroundTransparency = 0 }, 0.12) end)
-    close.MouseLeave:Connect(function() tween(close, { BackgroundColor3 = ROW, BackgroundTransparency = 0.1 }, 0.12) end)
+    close.MouseEnter:Connect(function() tween(close, { BackgroundColor3 = ACCENT, BackgroundTransparency = 0, TextColor3 = BG }, 0.12) end)
+    close.MouseLeave:Connect(function() tween(close, { BackgroundColor3 = ROW, BackgroundTransparency = 0.1, TextColor3 = TEXT }, 0.12) end)
 
     local tabBar = create("Frame", { Position = UDim2.fromOffset(8, 46), Size = UDim2.new(1, -16, 0, 26), BackgroundTransparency = 1, ZIndex = 8 }, shell)
     local tl = Instance.new("UIListLayout")
     tl.FillDirection, tl.Padding, tl.SortOrder = Enum.FillDirection.Horizontal, UDim.new(0, 3), Enum.SortOrder.LayoutOrder
     tl.Parent = tabBar
     create("Frame", { Position = UDim2.fromOffset(8, 76), Size = UDim2.new(1, -16, 0, 1), BackgroundColor3 = STROKE,
-        BackgroundTransparency = 0.3, BorderSizePixel = 0, ZIndex = 7 }, shell)
+        BackgroundTransparency = 0.25, BorderSizePixel = 0, ZIndex = 7 }, shell)
     S.categoryLabel = create("TextLabel", { Position = UDim2.fromOffset(9, 80), Size = UDim2.new(1, -18, 0, 16), BackgroundTransparency = 1,
-        Text = "ВНЕШНОСТЬ", TextColor3 = SUB, TextSize = 10, Font = Enum.Font.GothamBold, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 7 }, shell)
+        Text = "ВНЕШНОСТЬ", TextColor3 = ACCENT2, TextSize = 10, Font = Enum.Font.GothamBold, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 7 }, shell)
 
     for i, t in ipairs(TABS) do
         local b = create("TextButton", { Name = t.id, Size = UDim2.new(1 / #TABS, -3, 1, 0), LayoutOrder = i, BackgroundColor3 = ROW,
-            BackgroundTransparency = 0.08, Text = t.label, TextColor3 = Color3.fromRGB(200, 214, 232), TextSize = 8,
+            BackgroundTransparency = 0.08, Text = t.label, TextColor3 = SUB, TextSize = 8,
             Font = Enum.Font.GothamBold, AutoButtonColor = false, ZIndex = 8 }, tabBar)
         corner(b, 7)
         S.tabBtns[t.id] = b
@@ -2161,6 +2291,7 @@ local function build()
             ScrollBarImageTransparency = 0.35, ScrollingDirection = Enum.ScrollingDirection.Y, CanvasSize = UDim2.new(),
             AutomaticCanvasSize = Enum.AutomaticSize.Y, Visible = false, ZIndex = 7 }, shell)
         if t.id == "mines" then
+            p.Size = UDim2.new(1, -16, 1, -120)
             p.ScrollingEnabled = false
             p.ScrollBarThickness = 0
         end
@@ -2191,28 +2322,18 @@ local function build()
 
     -- ESP
     S.panel = S.pages.esp
-    section("ИГРОКИ И УБИЙЦА")
+    section("ПОДСВЕТКА")
     row("ESP вкл", S.espOn, function(v) setEsp(v) status(v and "esp вкл" or "esp выкл") end)
-    row("Игроки", S.espPlayers, function(v) S.espPlayers = v end, 28)
-    row("Убийца", S.espKiller, function(v) S.espKiller = v end, 28)
+    row("Игроки (фиолет)", S.espPlayers, function(v) S.espPlayers = v end, 28)
+    row("Убийца (красный)", S.espKiller, function(v) S.espKiller = v end, 28)
     row("Ник + дистанция", S.espTag, function(v) setEspTag(v) end, 28)
     row("Обводка", S.espOutline, function(v) S.espOutline = v espRefreshColors() end, 28)
     slider("Заливка", 0.15, 1, S.espFill, function(v) S.espFill = v espRefreshColors() end, 0.05,
         function(v) return math.floor((1 - v) * 100) .. "%" end)
-    section("ЦВЕТ ИГРОКОВ")
-    local cg = chipGrid(1, 1)
-    local cIdx = 1
-    for i, c in ipairs(CYCLE) do if c == S.espColorPlayer then cIdx = i break end end
-    local cb = chip(cg, "Сменить цвет", function()
-        cIdx = cIdx % #CYCLE + 1
-        S.espColorPlayer = CYCLE[cIdx]
-        cb.BackgroundColor3 = CYCLE[cIdx]
-        espRefreshColors()
-    end)
-    cb.BackgroundColor3 = S.espColorPlayer
+    section("СЛУЖЕБНОЕ")
     button("Пересканировать", function()
         pespClearAll()
-        if S.espOn then for _, p in ipairs(Players:GetPlayers()) do pcall(pespAdd, p) end end
+        if S.espOn then for i = 1, S.plistN do pcall(pespAdd, S.plist[i]) end end
         status("скан")
     end)
 
@@ -2226,6 +2347,10 @@ local function build()
         status("нажми клавишу")
         captureKey(function(k) S.dashKey = k dkBtn.Text = "Клавиша дэша: " .. k.Name bindDash() end, "dashCapturing")
     end)
+    section("СКОРОСТЬ")
+    row("Спидхак", S.shOn, function(v) S.shOn = v status(v and "спидхак вкл" or "спидхак выкл") end)
+    slider("Скорость", 20, 140, S.shSpeed, function(v) S.shSpeed = v end, 1,
+        function(v) return v .. " st/s" end)
     section("ПОВОРОТЫ")
     row("Убрать замедление в поворотах", CONFIG.turnFix, function(v) setTurnFix(v) status(v and "штраф поворота снят" or "штраф поворота обычный") end)
 
@@ -2280,7 +2405,7 @@ local function build()
 
     -- Парри
     S.panel = S.pages.parry
-    section("ЗОНА + ПКМ")
+    section("ЗОНА")
     row("Авто-парри (всегда)", S.parryOn, function(v)
         S.parryOn = v
         bindParry()
@@ -2297,10 +2422,9 @@ local function build()
     end)
     slider("Радиус зоны", 4, 40, S.parryRange, function(v) S.parryRange = v end, 1)
     row("Показывать круг", S.parryRing, function(v) S.parryRing = v end, 28)
-    row("Парри по ЛКМ в зоне", S.parryLmb, function(v) S.parryLmb = v end, 28)
     slider("Задержка реакции", 0, 0.4, S.parryDelay, function(v) S.parryDelay = v end, 0.01,
         function(v) return string.format("%.2f", v) .. "с" end)
-    slider("Перезарядка", 0.08, 0.6, S.parryCool, function(v) S.parryCool = v end, 0.01,
+    slider("Перезарядка", 0.05, 0.6, S.parryCool, function(v) S.parryCool = v end, 0.01,
         function(v) return string.format("%.2f", v) .. "с" end)
     button("Парри сейчас", function() doParry(true) status("парри") end, true)
     section("ЛЕЧЕНИЕ")
@@ -2309,10 +2433,10 @@ local function build()
 
     -- Сапёр
     S.panel = S.pages.mines
-    local msTop = create("Frame", { Size = UDim2.new(1, -2, 0, 20), BackgroundTransparency = 1, ZIndex = 7 }, S.panel)
-    S.msInfo = create("TextLabel", { Size = UDim2.new(1, -70, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBold,
-        TextSize = 10, TextColor3 = SUB, TextXAlignment = Enum.TextXAlignment.Left, Text = "мин: " .. MS_MINES }, msTop)
-    local msRb = create("TextButton", { Size = UDim2.fromOffset(64, 18), Position = UDim2.new(1, -64, 0, 1), BackgroundColor3 = ROW,
+    local msTop = create("Frame", { Size = UDim2.new(1, -2, 0, 22), BackgroundTransparency = 1, ZIndex = 7 }, S.panel)
+    S.msInfo = create("TextLabel", { Size = UDim2.new(1, -80, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBold,
+        TextSize = 11, TextColor3 = ACCENT2, TextXAlignment = Enum.TextXAlignment.Left, Text = "мин: " .. MS_MINES }, msTop)
+    local msRb = create("TextButton", { Size = UDim2.fromOffset(74, 20), Position = UDim2.new(1, -74, 0, 1), BackgroundColor3 = ROW,
         BackgroundTransparency = 0.06, BorderSizePixel = 0, AutoButtonColor = false, Font = Enum.Font.GothamBold,
         TextSize = 9, TextColor3 = TEXT, Text = "заново", ZIndex = 7 }, msTop)
     corner(msRb, 6)
@@ -2320,25 +2444,25 @@ local function build()
     msRb.MouseEnter:Connect(function() tween(msRb, { BackgroundColor3 = ACCENT, TextColor3 = BG }, 0.1) end)
     msRb.MouseLeave:Connect(function() tween(msRb, { BackgroundColor3 = ROW, TextColor3 = TEXT }, 0.12) end)
 
-    S.msBoard = create("Frame", { Size = UDim2.new(1, -2, 1, -26), BackgroundColor3 = BG2, BackgroundTransparency = 0.2,
+    S.msBoard = create("Frame", { Size = UDim2.new(1, -2, 1, -28), BackgroundColor3 = BG2, BackgroundTransparency = 0.15,
         BorderSizePixel = 0, ZIndex = 7 }, S.panel)
     corner(S.msBoard, 8)
     local msp = Instance.new("UIPadding", S.msBoard)
-    msp.PaddingTop, msp.PaddingBottom = UDim.new(0, 4), UDim.new(0, 4)
-    msp.PaddingLeft, msp.PaddingRight = UDim.new(0, 4), UDim.new(0, 4)
+    msp.PaddingTop, msp.PaddingBottom = UDim.new(0, 5), UDim.new(0, 5)
+    msp.PaddingLeft, msp.PaddingRight = UDim.new(0, 5), UDim.new(0, 5)
     local msg = Instance.new("UIGridLayout", S.msBoard)
-    msg.CellSize = UDim2.new(1 / MS_COLS, -3, 1 / MS_ROWS, -3)
-    msg.CellPadding = UDim2.fromOffset(3, 3)
+    msg.CellSize = UDim2.new(1 / MS_COLS, -4, 1 / MS_ROWS, -4)
+    msg.CellPadding = UDim2.fromOffset(4, 4)
 
     for y = 1, MS_ROWS do
         S.msCells[y] = {}
         for x = 1, MS_COLS do
             local b = create("TextButton", { BackgroundColor3 = ROW, BackgroundTransparency = 0.05, BorderSizePixel = 0,
-                AutoButtonColor = false, Active = true, Font = Enum.Font.GothamBlack, TextSize = 14, Text = "",
+                AutoButtonColor = false, Active = true, Font = Enum.Font.GothamBlack, TextSize = 15, Text = "",
                 TextColor3 = TEXT, ZIndex = 8 }, S.msBoard)
             corner(b, 5)
             local d = create("Frame", { Size = UDim2.fromScale(0.34, 0.34), Position = UDim2.fromScale(0.5, 0.5),
-                AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = BAD, BorderSizePixel = 0, Visible = false, ZIndex = 9 }, b)
+                AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = ESP_KILLER, BorderSizePixel = 0, Visible = false, ZIndex = 9 }, b)
             corner(d, 999)
             local c = { btn = b, dot = d, x = x, y = y, mine = false, num = 0, revealed = false, flagged = false }
             S.msCells[y][x] = c
@@ -2352,7 +2476,7 @@ local function build()
             end)
             b.MouseEnter:Connect(function()
                 if not c.revealed and not S.msOver then
-                    b.BackgroundColor3 = ROW:Lerp(WHITE, 0.12)
+                    b.BackgroundColor3 = ROW_HL
                     b.BackgroundTransparency = 0
                 end
             end)
@@ -2365,21 +2489,8 @@ local function build()
 
     -- Прочее
     S.panel = S.pages.misc
-    section("ЗДОРОВЬЕ")
-    row("Бессмертие (локально)", S.godHealth, function(v) S.godHealth = v status(v and "бессмертие вкл" or "бессмертие выкл") end, 28)
-    section("ЗАЩИТА")
-    row("Не трогают kill-блоки", S.protectParts, function(v) setProtect(v) status(v and "защита вкл" or "защита выкл") end, 28)
-    section("HUD")
-    row("FPS / пинг", S.hudOn, function(v) setHud(v) end)
-    section("СОХРАНЕНИЕ")
-    button("Сохранить настройки", function()
-        if saveNow() then status("сохранено") else status("файлы недоступны", WARN) end
-    end, true)
-    button("Сбросить сохранение", function()
-        if delfile then pcall(delfile, CFG_FILE) end
-        S.cfg = nil
-        status("сохранение удалено")
-    end)
+    section("СТАТИСТИКА")
+    row("Пинг и FPS", S.hudOn, function(v) setHud(v) end)
 
     setTab("look")
     buildHud()
@@ -2399,7 +2510,8 @@ local function build()
     end))
 
     S.gui.Destroying:Connect(function()
-        for _, n in ipairs({ "SleepEnforce", "SleepMove", "SleepDash", "SleepCap", "SleepFov", "SleepRing" }) do
+        pcall(saveNow)
+        for _, n in ipairs({ "SleepEnforce", "SleepMove", "SleepSh", "SleepDash", "SleepCap", "SleepFov", "SleepRing" }) do
             pcall(function() RunS:UnbindFromRenderStep(n) end)
         end
         for _, n in ipairs({ "SleepMenu", "SleepDash", "SleepHeal", "SleepParry" }) do pcall(function() CAS:UnbindAction(n) end) end
@@ -2422,7 +2534,7 @@ pcall(function()
     CAS:BindActionAtPriority("SleepMenu", function(_, state)
         if state ~= Enum.UserInputState.Begin or UIS:GetFocusedTextBox() then return Enum.ContextActionResult.Pass end
         setOpen() return Enum.ContextActionResult.Sink
-    end, false, Enum.ContextActionPriority.High.Value, Enum.KeyCode.Z)
+    end, false, Enum.ContextActionPriority.High.Value, Enum.KeyCode.RightShift)
 end)
 pcall(function()
     CAS:BindActionAtPriority("SleepHeal", function(_, state)
@@ -2440,6 +2552,7 @@ if S.cfg then
             if type(c.parryKey) == "string" and Enum.KeyCode[c.parryKey] then S.parryKey = Enum.KeyCode[c.parryKey] end
             if type(c.dashDist) == "number" then S.dashDist = c.dashDist end
             if type(c.dashCool) == "number" then S.dashCool = c.dashCool end
+            if type(c.shSpeed) == "number" then S.shSpeed = c.shSpeed end
             if type(c.parryRange) == "number" then S.parryRange = c.parryRange end
             if type(c.parryDelay) == "number" then S.parryDelay = c.parryDelay end
             if type(c.parryCool) == "number" then S.parryCool = c.parryCool end
@@ -2449,9 +2562,6 @@ if S.cfg then
             if c.espPlayers == false then S.espPlayers = false end
             if c.espKiller == false then S.espKiller = false end
             if c.espTag == false then S.espTag = false end
-            if type(c.espColR) == "number" and type(c.espColG) == "number" and type(c.espColB) == "number" then
-                S.espColorPlayer = Color3.fromRGB(c.espColR, c.espColG, c.espColB)
-            end
             if type(c.fov) == "number" then S.fovOffset = c.fov end
             if type(c.cap) == "number" then setCap(c.cap) end
             if type(c.skyFog) == "number" then S.skyFog = c.skyFog end
@@ -2465,7 +2575,6 @@ if S.cfg then
                 S.skyAmbient = Color3.fromRGB(c.skyAmbR, c.skyAmbR, c.skyAmbR)
                 S.skyOutdoor = S.skyAmbient
             end
-            if c.parryLmb then S.parryLmb = true end
             if c.parryHold then S.parryHold = true end
             if c.autoHeal then S.autoHeal = true end
             if type(c.hudX) == "number" and type(c.hudY) == "number" then
@@ -2479,6 +2588,7 @@ if S.cfg then
             if c.godHealth then S.godHealth = true end
             if c.hudOn then setHud(true) end
             if c.dashOn then S.dashOn = true bindDash() end
+            if c.shOn then S.shOn = true end
             if c.espOn then setEsp(true) end
             if c.boost then S.boost = true syncFps() end
             if c.fb then setFullbright(true) end
