@@ -1,4 +1,4 @@
-local VERSION = "4.3.0"
+local VERSION = "4.3.1"
 
 --===================== фатал =====================
 local function showFatal(msg)
@@ -131,7 +131,7 @@ local S = {
 
     msCells = {}, msGen = false, msOver = nil, msFlags = 0, msInfo = nil, msBoard = nil,
 
-    fovOffset = 0, fovBase = nil, fovWritten = nil, fovWait = 0,
+    fovTarget = 70, fovWriting = false,
 
     scanCache = {}, scanAt = 0, tmpList = {}, tmpSeen = {},
     plist = {}, plistN = 0,
@@ -204,7 +204,7 @@ local function saveNow()
         skyClock = S.skyClock, skyAmbR = S.skyAmbient.R * 255, skyTintR = S.skyTint.R * 255,
         skyTintG = S.skyTint.G * 255, skyTintB = S.skyTint.B * 255,
         boost = S.boost, shadowsOff = S.shadowsOff, fxOff = S.fxOff,
-        partsOff = S.partsOff, texOff = S.texOff, cap = S.cap, fov = S.fovOffset,
+        partsOff = S.partsOff, texOff = S.texOff, cap = S.cap, fov = S.fovTarget,
         hudOn = S.hudOn, hudX = S.hudPos and S.hudPos.X or nil, hudY = S.hudPos and S.hudPos.Y or nil,
         protect = S.protectParts, godHealth = S.godHealth, fb = S.fbOn,
         parryOn = S.parryOn, parryRing = S.parryRing,
@@ -482,7 +482,6 @@ local function setTurnFix(on)
     end
 end
 
--- держим максимальную скорость, пока не подтвердится реальное падение
 local function moveStep(dt)
     if not CONFIG.turnFix then return end
     local hum = speedHum()
@@ -673,33 +672,36 @@ track(WS.DescendantAdded:Connect(function(d)
 end))
 
 --===================== fov =====================
-local function fovStep(dt)
+local function applyFov()
     local cam = WS.CurrentCamera
     if not cam then return end
-    if S.fovOffset == 0 and S.fovWritten == nil then return end
-    local cur = cam.FieldOfView
-    if S.fovBase == nil then
-        S.fovBase = cur
-        S.fovWritten = cur
-        return
+    if math.abs(cam.FieldOfView - S.fovTarget) > 0.2 then
+        S.fovWriting = true
+        pcall(function() cam.FieldOfView = S.fovTarget end)
+        S.fovWriting = false
     end
-    dt = dt or 0.016
-    local diff = S.fovWritten and math.abs(cur - S.fovWritten) or 0
+end
 
-    if diff > 0.5 then
-        S.fovWait = 0.55
-    end
+local function bindCam(cam)
+    if not cam then return end
+    track(cam:GetPropertyChangedSignal("FieldOfView"):Connect(function()
+        if S.fovWriting then return end
+        if math.abs(cam.FieldOfView - S.fovTarget) > 0.2 then
+            S.fovWriting = true
+            pcall(function() cam.FieldOfView = S.fovTarget end)
+            S.fovWriting = false
+        end
+    end))
+end
 
-    if S.fovWait > 0 then
-        S.fovWait = math.max(S.fovWait - dt, 0)
-        S.fovBase = cur - S.fovOffset
-        S.fovWritten = cur
-        return
-    end
+bindCam(WS.CurrentCamera)
+track(WS:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+    bindCam(WS.CurrentCamera)
+    applyFov()
+end))
 
-    local want = math.clamp(S.fovBase + S.fovOffset, 20, 140)
-    if math.abs(cur - want) > 0.05 then pcall(function() cam.FieldOfView = want end) end
-    S.fovWritten = want
+local function fovStep()
+    applyFov()
 end
 if not pcall(function() RunS:BindToRenderStep("SleepFov", Enum.RenderPriority.Camera.Value + 2, fovStep) end) then
     track(RunS.RenderStepped:Connect(fovStep))
@@ -2238,8 +2240,15 @@ local function build()
     -- FOV
     S.panel = S.pages.fov
     section("ПОЛЕ ЗРЕНИЯ")
-    slider("FOV (смещение)", -30, 40, S.fovOffset, function(v) S.fovOffset = v S.fovWait = 0 end, 1,
-        function(v) return (v > 0 and "+" or "") .. v end)
+    slider("FOV", 40, 120, S.fovTarget, function(v)
+        S.fovTarget = math.clamp(v, 40, 120)
+        applyFov()
+    end, 1)
+    button("Сбросить на 70", function()
+        S.fovTarget = 70
+        applyFov()
+        status("fov: 70")
+    end)
 
     -- Небо
     S.panel = S.pages.sky
@@ -2423,7 +2432,10 @@ if S.cfg then
             if c.espPlayers == false then S.espPlayers = false end
             if c.espKiller == false then S.espKiller = false end
             if c.espTag == false then S.espTag = false end
-            if type(c.fov) == "number" then S.fovOffset = c.fov end
+            if type(c.fov) == "number" then
+                S.fovTarget = math.clamp(c.fov, 40, 120)
+                applyFov()
+            end
             if type(c.cap) == "number" then setCap(c.cap) end
             if type(c.skyFog) == "number" then S.skyFog = c.skyFog end
             if type(c.skyFogStart) == "number" then S.skyFogStart = c.skyFogStart end
