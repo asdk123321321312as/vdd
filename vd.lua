@@ -1,4 +1,4 @@
-local VERSION = "4.4.0"
+local VERSION = "4.4.1"
 
 --===================== фатал =====================
 local function showFatal(msg)
@@ -103,7 +103,7 @@ local S = {
 
     dashOn = false, dashKey = Enum.KeyCode.Q, dashDist = 12, dashCool = 0.6, dashCd = 0,
     dashActive = false, dashT = 0, dashDur = 0.14, dashSpeed = 0, dashDir = nil,
-    dashLast = nil, dashRestore = nil, dashCapturing = false,
+    dashLast = nil, dashBase = nil, dashTail = 0, dashCapturing = false,
 
     lastHp = nil,
 
@@ -484,7 +484,7 @@ end
 
 local function moveStep(dt)
     if not CONFIG.turnFix then return end
-    if S.dashActive then return end
+    if S.dashActive or S.dashTail > 0 then return end
     local hum = speedHum()
     if not hum then return end
     if not hum.AutoRotate then pcall(function() hum.AutoRotate = true end) end
@@ -525,9 +525,8 @@ local function moveStep(dt)
 end
 
 --===================== дэш =====================
--- скорость разгона фиксированная, движение идёт через AssemblyLinearVelocity,
--- кадровая телепортация только как мелкая коррекция отставания
-local DASH_SPEED = 100
+local DASH_SPEED = 88
+local DASH_TAIL = 0.14
 
 local dashFilter = {}
 local dashParams = RaycastParams.new()
@@ -549,64 +548,77 @@ local function dashDir()
     return flat.Unit
 end
 
-local function dashRestoreSpeed()
-    local hum = speedHum()
-    if not hum then return end
-    local keep = S.dashRestore
-    S.dashRestore = nil
-    if keep == nil then return end
-    pcall(function() hum.WalkSpeed = keep end)
-    S.baseSpeed = keep
-    S.lastWrite = keep
-    S.dropSince = nil
-end
-
-local function dashStep(dt)
-    if not S.dashActive then return end
-    local hum, root = speedHum()
-    if not hum or not root then
-        S.dashActive = false
-        S.dashRestore = nil
-        return
-    end
-    if S.dashT >= S.dashDur then
-        S.dashActive = false
-        local keep = S.dashRestore or hum.WalkSpeed
-        local d = S.dashDir or VZERO
-        local v = root.AssemblyLinearVelocity
-        -- не глушим инерцию в ноль: сохраняем вектор и оставляем движение
-        pcall(function()
-            root.AssemblyLinearVelocity = Vector3.new(d.X * math.max(keep, 16), v.Y, d.Z * math.max(keep, 16))
-        end)
-        task.delay(0.06, function() dashRestoreSpeed() end)
-        return
-    end
-
-    S.dashT = S.dashT + dt
-    local dir = S.dashDir
-    local speed = S.dashSpeed
-
+-- пишем скорость и WalkSpeed КАЖДЫЙ кадр, чтобы игра не перебила значения
+local function dashApply(hum, root, dir, speed)
     local v = root.AssemblyLinearVelocity
     local vy = -2
     if hum.FloorMaterial == Enum.Material.Air then vy = math.min(v.Y, 0) end
     pcall(function()
+        hum.WalkSpeed = speed
         root.AssemblyLinearVelocity = Vector3.new(dir.X * speed, vy, dir.Z * speed)
     end)
+end
 
-    -- если персонаж отстал от расчётной траектории (упёрся, зацепился) — добираем мелким сдвигом
-    local pos = root.Position
-    local last = S.dashLast
-    if last then
-        local moved = (pos - last).Magnitude
-        local expect = speed * dt
-        if moved < expect * 0.55 then
-            local add = math.min(expect - moved, 0.6)
-            if add > 0.01 then
-                pcall(function() root.CFrame = root.CFrame + dir * add end)
+local function dashStep(dt)
+    if S.dashActive then
+        local hum, root = speedHum()
+        if not hum or not root then
+            S.dashActive = false
+            S.dashTail = 0
+            S.dashBase = nil
+            return
+        end
+
+        if S.dashT >= S.dashDur then
+            S.dashActive = false
+            S.dashTail = DASH_TAIL
+            return
+        end
+
+        S.dashT = S.dashT + dt
+        local dir = S.dashDir
+        local speed = S.dashSpeed
+
+        dashApply(hum, root, dir, speed)
+
+        -- коррекция только при заметном отставании вдоль направления
+        local pos = root.Position
+        local last = S.dashLast
+        if last then
+            local along = (pos - last):Dot(dir)
+            local expect = speed * dt
+            if along < expect * 0.6 then
+                local add = math.min(expect - along, 0.35)
+                if add > 0.01 then
+                    pcall(function() root.CFrame = root.CFrame + dir * add end)
+                end
             end
         end
+        S.dashLast = pos
+        return
     end
-    S.dashLast = pos
+
+    if S.dashTail > 0 then
+        local hum, root = speedHum()
+        if not hum or not root then
+            S.dashTail = 0
+            S.dashBase = nil
+            return
+        end
+        S.dashTail = math.max(S.dashTail - dt, 0)
+        local k = S.dashTail / DASH_TAIL
+        local base = S.dashBase or hum.WalkSpeed
+        local speed = base + (S.dashSpeed - base) * k
+        local dir = S.dashDir or VZERO
+        dashApply(hum, root, dir, speed)
+        if S.dashTail <= 0 then
+            S.baseSpeed = base
+            S.lastWrite = base
+            S.dropSince = nil
+            pcall(function() hum.WalkSpeed = base end)
+            S.dashBase = nil
+        end
+    end
 end
 
 local function doDash()
@@ -622,8 +634,9 @@ local function doDash()
     if hit then dist = math.clamp((hit.Position - root.Position).Magnitude - 0.8, 2, dist) end
     if dist < 1 then return end
 
-    S.dashRestore = S.baseSpeed or hum.WalkSpeed
+    S.dashBase = S.baseSpeed or hum.WalkSpeed
     S.dashActive = true
+    S.dashTail = 0
     S.dashT = 0
     S.dashDir = dir
     S.dashDur = math.clamp(dist / DASH_SPEED, 0.05, 0.22)
@@ -633,7 +646,7 @@ local function doDash()
 
     pcall(function() hum.AutoRotate = true end)
     pcall(function() hum:ChangeState(Enum.HumanoidStateType.Running) end)
-    pcall(function() hum.WalkSpeed = math.max(hum.WalkSpeed, S.dashSpeed) end)
+    dashApply(hum, root, dir, S.dashSpeed)
 end
 
 local function bindDash()
@@ -1665,7 +1678,7 @@ local function watchChar(char)
     S.watched[char] = true
     S.cmTries[char], S.charMode[char] = nil, nil
     S.baseSpeed, S.dropSince, S.lastWrite = nil, nil, nil
-    S.dashActive, S.dashRestore, S.dashLast = false, nil, nil
+    S.dashActive, S.dashBase, S.dashLast, S.dashTail = false, nil, nil, 0
     pcall(enforce)
     for _, d in ipairs({ 0.3, 0.8, 1.6 }) do task.delay(d, enforce) end
     track(char.DescendantAdded:Connect(function(d)
@@ -2291,7 +2304,7 @@ local function build()
     -- Движение
     S.panel = S.pages.move
     section("ДЭШ")
-    row("Дэш", S.dashOn, function(v) S.dashOn = v S.dashActive = false bindDash() status(v and "дэш вкл" or "дэш выкл") end)
+    row("Дэш", S.dashOn, function(v) S.dashOn = v S.dashActive = false S.dashTail = 0 bindDash() status(v and "дэш вкл" or "дэш выкл") end)
     slider("Дистанция", 6, 40, S.dashDist, function(v) S.dashDist = v end, 1)
     slider("Перезарядка", 0.2, 1.5, S.dashCool, function(v) S.dashCool = v end, 0.1, function(v) return string.format("%.1f", v) .. "с" end)
     local dkBtn = button("Клавиша дэша: " .. S.dashKey.Name, function()
