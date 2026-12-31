@@ -1,4 +1,4 @@
-local VERSION = "4.5.0"
+local VERSION = "4.5.1"
 
 --===================== фатал =====================
 local function showFatal(msg)
@@ -49,7 +49,6 @@ local Lighting = ref(game:GetService("Lighting"))
 local RunS = ref(game:GetService("RunService"))
 local CAS = ref(game:GetService("ContextActionService"))
 local Stats = ref(game:GetService("Stats"))
-local VIM = ref(game:GetService("VirtualInputManager"))
 local SndS = ref(game:GetService("SoundService"))
 local WS = ref(workspace)
 local LP = Players.LocalPlayer
@@ -76,7 +75,6 @@ local ACCENT = Color3.fromRGB(158, 96, 255)
 local ACCENT2 = Color3.fromRGB(212, 180, 255)
 local WHITE = Color3.fromRGB(246, 242, 255)
 local BG = Color3.fromRGB(9, 7, 14)
-local BG2 = Color3.fromRGB(19, 13, 30)
 local ROW = Color3.fromRGB(28, 21, 41)
 local ROW_HL = Color3.fromRGB(46, 33, 68)
 local OFF = Color3.fromRGB(55, 46, 74)
@@ -110,7 +108,7 @@ local S = {
     lastHp = nil,
 
     espOn = false, espPlayers = true, espKiller = true, espObjects = true, espTag = true,
-    espFill = 0.45, espOutline = true,
+    espFill = 0.45, espOutline = true, objLabelDist = 40,
     espMap = {}, espFolder = nil, objMap = {},
 
     skyMode = "off", skyStars = 0, skyFog = 600, skyFogStart = 0, skyClock = 1, skyTint = Color3.fromRGB(0, 0, 0),
@@ -194,7 +192,7 @@ local function saveNow()
         headless = CONFIG.headless, korblox = CONFIG.korbloxRight, force = CONFIG.force, turnFix = CONFIG.turnFix,
         dashOn = S.dashOn, dashKey = S.dashKey.Name, dashDist = S.dashDist, dashCool = S.dashCool,
         espOn = S.espOn, espPlayers = S.espPlayers, espKiller = S.espKiller, espObjects = S.espObjects,
-        espTag = S.espTag, espFill = S.espFill, espOutline = S.espOutline,
+        espTag = S.espTag, espFill = S.espFill, espOutline = S.espOutline, objLabelDist = S.objLabelDist,
         sky = S.skyMode, skyFog = S.skyFog, skyFogStart = S.skyFogStart, skyBrightness = S.skyBrightness,
         skyClock = S.skyClock, skyAmbR = S.skyAmbient.R * 255, skyTintR = S.skyTint.R * 255,
         skyTintG = S.skyTint.G * 255, skyTintB = S.skyTint.B * 255,
@@ -234,6 +232,7 @@ if canFs() then
                 if type(c.espKiller) == "boolean" then S.espKiller = c.espKiller end
                 if type(c.espTag) == "boolean" then S.espTag = c.espTag end
                 if type(c.espObjects) == "boolean" then S.espObjects = c.espObjects end
+                if type(c.objLabelDist) == "number" then S.objLabelDist = math.clamp(c.objLabelDist, 5, 200) end
                 if c.espOn == true then S.espOn = true end
                 if type(c.fov) == "number" then S.fovTarget = math.clamp(c.fov, 40, 120) end
                 if type(c.cap) == "number" then S.cap = math.clamp(c.cap, 60, 360) end
@@ -632,7 +631,6 @@ local function dashDir()
     return flat.Unit
 end
 
--- шагаем позицией, физику глушим — поэтому персонажа не тянет назад
 local function dashMove(root, dir, amount)
     if amount <= 0 then return false end
     local remain = amount
@@ -1328,34 +1326,6 @@ end
 local function espRefreshColors()
     for p in pairs(S.espMap) do pespPaint(p) end
 end
-local function setEsp(on)
-    S.espOn = on
-    if not on then
-        pespClearAll()
-        for inst in pairs(S.objMap) do objClear(inst) end
-    else
-        local list = S.plist
-        for i = 1, S.plistN do pcall(pespAdd, list[i]) end
-    end
-    markDirty()
-end
-local function setEspTag(on)
-    S.espTag = on
-    for p, e in pairs(S.espMap) do
-        if on then
-            local h = p.Character and p.Character:FindFirstChild("Head")
-            if not e.tag and h then
-                local bb, l = pespMakeTag(h, p.Name)
-                e.tag, e.label = bb, l
-                pespPaint(p)
-            end
-        elseif e.tag then
-            pcall(function() e.tag:Destroy() end)
-            e.tag, e.label = nil, nil
-        end
-    end
-    markDirty()
-end
 
 -- палеты / окна
 local PALLET_KEYS = { "pallet", "pallete", "palllet", "палет", "паллет", "доск" }
@@ -1394,8 +1364,8 @@ local function objAdd(inst, kind)
     e.hl = hl
     local bb = Instance.new("BillboardGui")
     bb.Name = "SleepOTag"
-    bb.Size = UDim2.fromOffset(150, 20)
-    bb.StudsOffsetWorldSpace = Vector3.new(0, 1.6, 0)
+    bb.Size = UDim2.fromOffset(110, 18)
+    bb.StudsOffsetWorldSpace = Vector3.new(0, 1.4, 0)
     bb.AlwaysOnTop = true
     bb.MaxDistance = 400
     bb.LightInfluence = 0
@@ -1405,14 +1375,47 @@ local function objAdd(inst, kind)
     l.Size = UDim2.fromScale(1, 1)
     l.BackgroundTransparency = 1
     l.Font = Enum.Font.GothamBold
-    l.TextSize = 11
+    l.TextSize = 10
     l.TextColor3 = col
-    l.TextStrokeTransparency = 0.4
+    l.TextStrokeTransparency = 0.45
     l.TextStrokeColor3 = BG
     l.Text = e.base
+    l.Enabled = false
     l.Parent = bb
     e.tag, e.label = bb, l
     S.objMap[inst] = e
+end
+
+local function setEsp(on)
+    S.espOn = on
+    if not on then
+        pespClearAll()
+        for inst in pairs(S.objMap) do objClear(inst) end
+    else
+        local list = S.plist
+        for i = 1, S.plistN do pcall(pespAdd, list[i]) end
+    end
+    markDirty()
+end
+local function setEspTag(on)
+    S.espTag = on
+    for p, e in pairs(S.espMap) do
+        if on then
+            local h = p.Character and p.Character:FindFirstChild("Head")
+            if not e.tag and h then
+                local bb, l = pespMakeTag(h, p.Name)
+                e.tag, e.label = bb, l
+                pespPaint(p)
+            end
+        elseif e.tag then
+            pcall(function() e.tag:Destroy() end)
+            e.tag, e.label = nil, nil
+        end
+    end
+    for _, e in pairs(S.objMap) do
+        if e.label then e.label.Enabled = on end
+    end
+    markDirty()
 end
 
 local function espWatchPlayer(p)
@@ -1469,7 +1472,9 @@ task.spawn(function()
                     objClear(inst)
                 elseif e.label and e.part then
                     local d = originPos and math.floor((e.part.Position - originPos).Magnitude + 0.5) or 0
-                    e.label.Text = e.base .. "  [" .. d .. "м]"
+                    local show = S.espTag and d <= S.objLabelDist
+                    if e.label.Enabled ~= show then e.label.Enabled = show end
+                    if show then e.label.Text = e.base .. "  [" .. d .. "м]" end
                 end
             end
         elseif next(S.objMap) then
@@ -2002,16 +2007,17 @@ local function build()
     row("ESP вкл", S.espOn, function(v) setEsp(v) status(v and "esp вкл" or "esp выкл") end)
     row("Игроки (фиолет)", S.espPlayers, function(v) S.espPlayers = v end, 28)
     row("Убийца (красный)", S.espKiller, function(v) S.espKiller = v end, 28)
+    row("Палеты и окна", S.espObjects, function(v)
+        S.espObjects = v
+        if not v then for inst in pairs(S.objMap) do objClear(inst) end end
+        status(v and "объекты вкл" or "объекты выкл")
+    end, 28)
     row("Ник + дистанция", S.espTag, function(v) setEspTag(v) end, 28)
     row("Обводка", S.espOutline, function(v) S.espOutline = v espRefreshColors() end, 28)
     slider("Заливка", 0.15, 1, S.espFill, function(v) S.espFill = v espRefreshColors() end, 0.05,
         function(v) return math.floor((1 - v) * 100) .. "%" end)
-    section("ПАЛЕТЫ / ОКНА")
-    row("ВХ палет и окон", S.espObjects, function(v)
-        S.espObjects = v
-        if not v then for inst in pairs(S.objMap) do objClear(inst) end end
-        status(v and "объекты вкл" or "объекты выкл")
-    end)
+    slider("Подписи объектов", 5, 200, S.objLabelDist, function(v) S.objLabelDist = v end, 5,
+        function(v) return v .. "м" end)
 
     -- Движение
     S.panel = S.pages.move
@@ -2078,6 +2084,20 @@ local function build()
     setTab("look")
     buildHud()
 
+    -- держим окно в экране: позиция считается от центра
+    local function shellLimits()
+        local cam = WS.CurrentCamera
+        local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+        local w = shell.Size.X.Offset * S.uiScale
+        local h = shell.Size.Y.Offset * S.uiScale
+        return vp, math.max(vp.X / 2 - w / 2, 0), math.max(vp.Y / 2 - h / 2, 0)
+    end
+    local function clampShell()
+        local vp, mx, my = shellLimits()
+        local px = math.clamp(shell.Position.X.Offset, -mx, mx)
+        local py = math.clamp(shell.Position.Y.Offset, -my, my)
+        shell.Position = UDim2.new(0.5, px, 0.5, py)
+    end
     local function fitScale()
         local cam = WS.CurrentCamera
         local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
@@ -2086,6 +2106,7 @@ local function build()
         local w = math.clamp(math.floor(vp.X * 0.72), 380, W_SHELL)
         local h = math.clamp(math.floor(vp.Y * 0.82), 300, H_SHELL)
         shell.Size = UDim2.fromOffset(w, h)
+        clampShell()
     end
     fitScale()
     local cam = WS.CurrentCamera
@@ -2101,10 +2122,13 @@ local function build()
         if i.UserInputType == Enum.UserInputType.MouseButton1 then drag, ds, sp = true, i.Position, shell.Position end
     end)
     track(UIS.InputChanged:Connect(function(i)
-        if drag and i.UserInputType == Enum.UserInputType.MouseMovement then
-            local d = i.Position - ds
-            shell.Position = UDim2.new(sp.X.Scale, sp.X.Offset + d.X, sp.Y.Scale, sp.Y.Offset + d.Y)
-        end
+        if not drag or i.UserInputType ~= Enum.UserInputType.MouseMovement then return end
+        local d = i.Position - ds
+        local _, mx, my = shellLimits()
+        shell.Position = UDim2.new(0.5,
+            math.clamp(sp.X.Offset + d.X, -mx, mx),
+            0.5,
+            math.clamp(sp.Y.Offset + d.Y, -my, my))
     end))
     track(UIS.InputEnded:Connect(function(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1 and drag then
@@ -2114,7 +2138,10 @@ local function build()
         end
     end))
 
-    if S.shellPos then shell.Position = UDim2.fromOffset(S.shellPos.X, S.shellPos.Y) end
+    if S.shellPos then
+        shell.Position = UDim2.new(0.5, S.shellPos.X, 0.5, S.shellPos.Y)
+        clampShell()
+    end
 
     S.gui.Destroying:Connect(function()
         pcall(saveNow)
